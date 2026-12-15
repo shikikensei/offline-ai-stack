@@ -1,0 +1,26 @@
+# 題材（manifest 以外は入れない）
+corpus/*
+!corpus/manifest.yaml
+
+# 中間ファイル、DB、トレース、評価結果
+work/
+data/
+traces/
+eval/results/
+
+# バンドルとモデル
+bundle/
+models/
+*.tar
+*.tar.gz
+
+# ローカル設定・秘密情報
+.env
+.env.*
+CLAUDE.local.md
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+*:Zone.Identifier

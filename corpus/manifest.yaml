@@ -1,0 +1,27 @@
+# 題材の一覧（リポジトリに入れるのはこのファイルだけ。PDF本体は入れない）
+# ingest は、ここにある文書だけを処理し、sha256 が一致しない文書は拒否する。
+# common と project_a は題材が決まり次第、同じ形式で追記する。
+
+- doc_id: b-hgv-001
+  project_id: project_b
+  title: 極超音速滑空体の飛翔特性及び対処可能性に関する定量的考察
+  version: "R6-5号（2024-06-05）"
+  publisher: 航空自衛隊幹部学校 航空研究センター
+  lang: ja
+  pages: 64
+  text_layer: true
+  source_url: "<取得元URLを記入>"
+  sha256: 69618bbe5a76c04c8974857266171fd8e4159138701fa5bc4ad821c6bc7558a5
+  file: project_b/RPR0605.pdf
+
+- doc_id: b-hgv-002
+  project_id: project_b
+  title: "Defense Primer: Hypersonic Boost-Glide Weapons"
+  version: "IF11459 Version 12（2024-11-01更新）"
+  publisher: Congressional Research Service
+  lang: en
+  pages: 3
+  text_layer: true
+  source_url: "https://crsreports.congress.gov（IF11459 で検索。取得したページのURLに置き換える）"
+  sha256: 56bf87dcc945e4a1a0bdc9374d6d84316027e2ee1479c57b5875f362561d0ee7
+  file: project_b/IF11459.12.pdf
