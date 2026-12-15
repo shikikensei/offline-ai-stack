@@ -1,0 +1,15 @@
+{
+  "$schema": "https://json.schemastore.org/claude-code-settings.json",
+  "permissions": {
+    "deny": [
+      "Edit(/docs/ver0-spec.md)",
+      "Edit(/docs/loop.md)",
+      "Edit(/CLAUDE.md)",
+      "Edit(/.claude/settings.json)",
+      "Edit(/eval/questions.jsonl)",
+      "Edit(/eval/questions-review.md)",
+      "Edit(/corpus/manifest.yaml)",
+      "Bash(git push *)"
+    ]
+  }
+}
