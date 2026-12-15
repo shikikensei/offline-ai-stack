@@ -1,0 +1,22 @@
+# 部品の差し替えは、このファイルの変更だけで行う（指示書2章-3、6章）。
+
+llm:
+  model: gemma4:12b         # タグを省いた gemma4 は小型の E4B になるので、サイズを必ず書く
+  context_length: 16384     # 仮。実機のVRAMで決める。compose.yaml の OLLAMA_CONTEXT_LENGTH と同じ値にする
+embedding:
+  model: bge-m3             # 仮
+retrieval:
+  top_k: 5
+  hybrid_alpha: 0.5
+chunk:
+  size: 800
+  overlap: 100
+prompts:
+  system: prompts/system.ja.md   # 日本語。回答言語、出典の付け方、「分からない」と答える条件を書く
+projects:                   # 検索先の解決に使う台帳
+  - id: common
+    weaviate_url: http://weaviate:8080
+  - id: project_a
+    weaviate_url: http://weaviate:8080
+  - id: project_b
+    weaviate_url: http://weaviate:8080

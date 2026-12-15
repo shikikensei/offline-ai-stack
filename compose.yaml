@@ -1,0 +1,78 @@
+# ローカルRAG ver0 のサービス定義。
+# 起動: podman compose up -d（実体は podman-compose。scripts/setup-host.sh を参照）
+#
+# - イメージはタグとダイジェストで固定する。
+# - 全サービスを内部専用ネットワーク rag-internal に載せる。ここからは外部へ出られない。
+# - ホストへ公開するポートは open-webui の localhost だけ。
+# - モデルの取得（外部への通信が要る）は compose の外で行う。scripts/pull-models.sh を参照。
+
+name: offline-ai-stack
+
+services:
+  ollama:
+    image: docker.io/ollama/ollama:0.40.22@sha256:d7edb5650ebf7affccf385e66c64dd65c73bb4d49b8d56f9d1250f5873ffcc06
+    container_name: ollama
+    # GPU はこのサービスだけに渡す（CDI 名）
+    devices:
+      - nvidia.com/gpu=all
+    environment:
+      OLLAMA_HOST: "0.0.0.0:11434"
+      # モデルの保存先。バンドルに含めるため、ホスト側の ./models に置く
+      OLLAMA_MODELS: /models
+      # 文脈長。config.yaml の llm.context_length と同じ値にする（verify.sh が照合する）
+      OLLAMA_CONTEXT_LENGTH: "16384"
+      # クラウド機能（クラウドモデル、Web検索）を無効にする
+      OLLAMA_NO_CLOUD: "1"
+    volumes:
+      - ./models:/models
+    networks:
+      - rag-internal
+
+  weaviate:
+    # 公式ドキュメントの表記は cr.weaviate.io/semitechnologies/weaviate（Docker Hub の同名イメージへの中継）。
+    # 中継側が取得回数制限で失敗したため、Docker Hub を直接指定している。経緯は docs/progress.md。
+    image: docker.io/semitechnologies/weaviate:1.41.3@sha256:e300d41faf1cff599b567b3120c658a5bb7edc7eef8334951316cafb2ae814c2
+    container_name: weaviate
+    environment:
+      # 利用統計の送信、起動時のバナー取得、クラウドのメタデータ問い合わせを止める
+      DISABLE_TELEMETRY: "true"
+      # 日本語のキーワード検索用トークナイザ（kagome_ja）を有効にする
+      ENABLE_TOKENIZER_KAGOME_JA: "true"
+      PERSISTENCE_DATA_PATH: /var/lib/weaviate
+      CLUSTER_HOSTNAME: node1
+      AUTHENTICATION_ANONYMOUS_ACCESS_ENABLED: "true"
+    volumes:
+      - ./data/weaviate:/var/lib/weaviate
+    networks:
+      - rag-internal
+
+  open-webui:
+    # slim: 内蔵の埋め込み・音声認識の実行環境を含まない版（内蔵RAGは使わないため）
+    image: ghcr.io/open-webui/open-webui:v0.14.0-slim@sha256:a1f53f3eef2c36ea9881940691eeed6a99fea48288485b78a8d3eba860814a1e
+    container_name: open-webui
+    ports:
+      - "127.0.0.1:3000:8080"
+    environment:
+      # 更新確認、Hugging Face からの取得、モデルの自動更新を止める
+      OFFLINE_MODE: "true"
+      ENABLE_VERSION_UPDATE_CHECK: "false"
+      ENABLE_COMMUNITY_SHARING: "false"
+      # 設定は環境変数で固定する（DBに保存された値で上書きさせない）
+      ENABLE_PERSISTENT_CONFIG: "false"
+      # 接続先は rag-api の OpenAI互換APIだけにする。Ollama への直接接続は無効
+      ENABLE_OLLAMA_API: "false"
+      ENABLE_OPENAI_API: "true"
+      OPENAI_API_BASE_URL: http://rag-api:8000/v1   # rag-api はステップ3で追加する。ポートは仮
+      OPENAI_API_KEY: unused                        # 仮の値。鍵の扱いはステップ3（rag-api の実装）で決める
+      # 利用者IDを rag-api へ転送する（トレースに残すため）
+      ENABLE_FORWARD_USER_INFO_HEADERS: "true"
+      # 内蔵RAGは使わない。内蔵の埋め込みモデルを取りに行かせないため、担当を Ollama に向けておく
+      RAG_EMBEDDING_ENGINE: ollama
+    volumes:
+      - ./data/open-webui:/app/backend/data
+    networks:
+      - rag-internal
+
+networks:
+  rag-internal:
+    internal: true
