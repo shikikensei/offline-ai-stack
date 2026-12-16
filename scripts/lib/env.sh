@@ -16,7 +16,7 @@ REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "${REPO_ROOT}"
 
 # config.yaml から「節.キー」の値を1つ取り出す（2階層まで。行末のコメントは捨てる）。
-# 例: cfg_get llm model  →  gemma4:12b
+# 例: cfg_get llm context_length  →  16384
 cfg_get() {
   awk -v section="$1" -v key="$2" '
     /^[^ #][^:]*:/ { current = $1; sub(/:.*/, "", current) }

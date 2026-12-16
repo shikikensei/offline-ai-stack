@@ -11,6 +11,7 @@
 | パス | 内容 |
 |---|---|
 | `docs/ver0-spec.md` | ver0 の指示書（範囲、構成、完了条件、作業ステップ） |
+| `docs/loop.md` | ループの取り決め（ステップの回し方、止まる条件、保護ファイル、人の手順） |
 | `CLAUDE.md` | Claude Code 向けの常設ルール |
 | `corpus/manifest.yaml` | 題材の一覧（PDF本体は含まない） |
 | `eval/questions.jsonl` | 評価セット（20問） |
@@ -18,7 +19,7 @@
 | `compose.yaml` | サービス定義（ollama / weaviate / open-webui） |
 | `config.yaml` | モデル、検索パラメータ、接続先などの設定 |
 | `scripts/` | ホスト準備、起動、モデル取得、検証のスクリプト |
-| `docs/progress.md` | 作業の記録と、持ち込み手順書に書く項目の控え |
+| `docs/progress.md` | 進捗メモ（いまの状態、人に決めてほしいこと、手順書に書く項目、周回の記録） |
 
 ## 起動方法
 
