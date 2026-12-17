@@ -3,19 +3,21 @@
 セッションをまたぐ記憶はここに置く。書き方は `docs/loop.md` 5章。
 
 ## いまの状態
-- ステップ：1（骨組み）。新しい取り決め（`docs/loop.md`、指示書13章）に合わせる作業まで完了
-- 状態：人の確認待ち
-- 直近の検証：scripts/verify.sh all → ○12 ×0 －0（2026-12-16、ブランチ `step1-align`）
-- 次にやること：人の承認後、新しいセッションでステップ2（取り込み）の計画。ステップ2でイメージのビルドのために外部へ出るとき、`cr.weaviate.io` 側のダイジェストとの照合もあわせて行う（下の表の2）
-- 人への依頼：`scripts/verify.sh all` の実行、`git diff main..step1-align -- scripts/verify.sh` の確認、ブラウザで Open WebUI（`http://localhost:3000`）が開くことの確認、main への取り込みと `ver0-step1` のタグ。指示書 13.3 の 0-4 の文言の修正（下の表の3）
+- ステップ：2（取り込み）。ブランチ `step2-ingest`。計画は 2026-12-18 に承認済み
+- 状態：中断（止まる条件3。ライセンスの判断が必要。下の表の6）
+- 直近の検証：scripts/verify.sh step1 → ○12 ×0 －0。scripts/verify.sh step2 → ○7 ×9（× は 2-2〜2-10。検証とイメージの土台までで、ingest の中身はまだ無い）（2026-12-18）
+- 次にやること：表の6の回答を受けてから、ingest の実装（抽出 → 1文書で登録 → 全文書）。回答がAなら、いまのイメージのまま続けられる
+- 人への依頼：表の6の判断（pypdfium2 などのコンパイル済みパッケージが、土台のイメージの libgcc に動的リンクしている件）
 
 ## 人に決めてほしいこと・指示書との食い違い
 | # | 日付 | 内容 | 選択肢とおすすめ | 結果 |
 |---|---|---|---|---|
 | 1 | 2026-12-16 | Weaviate のイメージを、公式ドキュメントの表記（`cr.weaviate.io`）ではなく Docker Hub（`docker.io/semitechnologies/weaviate:1.41.3`）から取得した。`cr.weaviate.io` が HTTP 429 を返し続けたため | Docker Hub のまま進める（おすすめ）／`cr.weaviate.io` から取り直す | 2026-12-16 承認。Docker Hub から取得したイメージのまま進める |
-| 2 | 2026-12-16 | `cr.weaviate.io` が同じタグに返すダイジェストと、compose に書いたダイジェストの照合が**未了**（429 のため取得できていない） | 外部への問い合わせが要る。次に外部へ出る機会にあわせて行う | 2026-12-16 決定。ステップ2でイメージのビルドのために外部へ出るとき、あわせて行う（承認済み）。まだ 429 なら記録して次の機会に回す。期限はステップ8のバンドル作成前。**照合そのものは未了** |
-| 3 | 2026-12-16 | 0-4（compose のイメージをすべてタグとダイジェストで固定）と自作イメージ。自作イメージ（`rag-api` など）はビルド前にダイジェストが決まらない | 0-4 の対象をレジストリから取得するイメージに限る（おすすめ）／自作イメージも含める | 2026-12-16 決定。0-4 の対象は、レジストリから取得するイメージ。自作イメージは、Containerfile の FROM をタグとダイジェストで固定し、パッケージはロックファイルで固定する。指示書の文言は人が直す（main への取り込みのあと）。verify.sh は今は全 `image:` 行を対象にしている。自作イメージを足すステップで、直された文言に合わせる |
-| 4 | 2026-12-16 | ステップ1のタグ（`ver0-step1`）がまだ無い。`docs/loop.md` 6.1 では、次のステップを始める前提になっている | 人が 6.3 の手順で付ける | |
+| 2 | 2026-12-16 | `cr.weaviate.io` が同じタグに返すダイジェストと、compose に書いたダイジェストの照合が**未了**（429 のため取得できていない） | 外部への問い合わせが要る。次に外部へ出る機会にあわせて行う | 2026-12-16 決定。ステップ2でイメージのビルドのために外部へ出るとき、あわせて行う（承認済み）。まだ 429 なら記録して次の機会に回す。期限はステップ8のバンドル作成前。**照合そのものは未了**。2026-12-18（ステップ2のビルド時）に1回だけ問い合わせたが、`cr.weaviate.io` はまだ HTTP 429。同じ問い合わせに Docker Hub は compose と同じダイジェスト（`sha256:e300d41f…`）を返した。次に外部へ出る機会に回す |
+| 3 | 2026-12-16 | 0-4（compose のイメージをすべてタグとダイジェストで固定）と自作イメージ。自作イメージ（`rag-api` など）はビルド前にダイジェストが決まらない | 0-4 の対象をレジストリから取得するイメージに限る（おすすめ）／自作イメージも含める | 2026-12-16 決定。0-4 の対象は、レジストリから取得するイメージ。自作イメージは、Containerfile の FROM をタグとダイジェストで固定し、パッケージはロックファイルで固定する。指示書の文言は人が直す（main への取り込みのあと）。verify.sh は今は全 `image:` 行を対象にしている。自作イメージを足すステップで、直された文言に合わせる。2026-12-18：指示書の文言が直された（コミット f292444）。verify.sh の 0-4 を合わせた（ステップ2の周回1） |
+| 4 | 2026-12-16 | ステップ1のタグ（`ver0-step1`）がまだ無い。`docs/loop.md` 6.1 では、次のステップを始める前提になっている | 人が 6.3 の手順で付ける | 2026-12-18 確認。タグ `ver0-step1` が付いている |
+| 5 | 2026-12-18 | ライセンスの扱い（指示書2章-6、仮置きした判断7）。weaviate-client の依存に certifi（MPL-2.0）が必ず入る。ロック後の一覧には PSF-2.0（typing_extensions など）と MIT-0（cffi など）も出る見込み | MPL-2.0 を無改変の依存に限って認める（おすすめ）／MPL-2.0 は不可とし、公式クライアントを使わない | 2026-12-18 決定。①MPL-2.0 のパッケージは、改変せずに依存として使う場合に限り可（certifi に限らない）。該当するものは、この進捗メモと部品一覧に、名称・版・ライセンス・「無改変で使用」を明記する。MPL-2.0 のファイルを改変する必要が出たら、止まって報告する。②PSF-2.0 と MIT-0 は寛容ライセンスとして扱う（止まらない）。③指示書2章-6への反映は人が行う（**未了**） |
+| 6 | 2026-12-18 | 計画で「出たら止まって報告する」とした GPL 系の名称（例外条項つき）が出た。①pypdfium2 5.15.2 の `libpdfium.so` が、`libgcc_s.so.1` に動的リンクしている。`libgcc_s.so.1` は wheel の中ではなく、土台のイメージ（Debian bookworm）のパッケージ `libgcc-s1` 12.2.0 のもの。ライセンスは GPL-3 ＋ GCC Runtime Library Exception（実行時ライブラリ例外）。②同じリンクは pypdfium2 に限らない。weaviate-client の依存の grpcio・pydantic-core・cryptography・protobuf も `libgcc_s.so.1` にリンクしており、grpcio と protobuf は `libstdc++`（同じライセンス）にもリンクしている。Python 本体はリンクしていない。③pypdfium2 の wheel に入っているライセンス文書のうち、GPL の語が出るのは4つ。`cibw_musl/libgcc_and_libstdc++.txt`（実行時ライブラリ例外と GPLv3 の本文。ディレクトリ名は musl 向けビルド用で、導入した wheel は glibc 向けの manylinux2014）、`icu.txt`（ビルド用スクリプト `pkg.m4`・`config.guess` の告知。どちらも例外条項つき）、`all_except_musl/llvm-libc.txt` と `dragonbox-Apache2-LLVM.txt`（LLVM 例外つき Apache-2.0 の本文にある、GPLv2 のソフトと組み合わせる場合の条項）。そのほかの同梱ライセンスは下の「pypdfium2 の同梱ライセンス」のとおり | A：土台のイメージに入っている実行時ライブラリ（libgcc・libstdc++＝GPL-3＋実行時ライブラリ例外、glibc＝LGPL）への動的リンクは、無改変で使う限り可とする。指示書2章-6の「コンテナとして使うだけのもの」と同じく一覧に書く（おすすめ。いまのイメージのまま続けられる）／B：pypdfium2 をやめ、Python だけで書かれた抽出ライブラリに替える（計画の変更になる。②のリンクは weaviate-client の依存に残る）／C：コンパイル済みのパッケージを使わない（公式クライアントも使えなくなり、計画を作り直す） | |
 
 ## 手順書に書く項目
 
@@ -34,7 +36,8 @@
 | データの所有者 | 3つのイメージはどれも、コンテナ内で root として動く。rootless の podman ではコンテナ内の root がホストの実行ユーザーに対応するので、`./data` と `./models` の中身はすべてホストの実行ユーザーの所有になる。`sudo` なしで tar にまとめられ、削除もできる。 |
 | 再起動 | 自動再起動の設定（restart）は入れていない。WSL を再起動した後は `podman compose up -d` を実行する。 |
 | モデルの取得 | `scripts/pull-models.sh` は開発機だけで使う。持ち込み先では `./models` をバンドルから復元する。 |
-| 検証スクリプトが使う道具 | `scripts/verify.sh` はホスト側で bash、awk、grep、find、curl、python3、podman を使う。python3 は Ubuntu 24.04 に最初から入っている（3.12.3 で確認）。curl は開発機では後から入れたものなので、持ち込み先に無ければ手順書の前提に書くか、コンテナの中の道具に替える（ステップ8で確かめる）。jq は使っていない。git は 0-1・0-2 だけで使い、履歴が無い環境では「対象外」になる。 |
+| 検証スクリプトが使う道具 | `scripts/verify.sh` はホスト側で bash、awk、grep、sed、find、python3（標準ライブラリだけ）、podman と、cp・rm・mktemp などの基本コマンドを使う。curl は使わない（2026-12-18 に python3 へ置き換えた）。python3 は Ubuntu 24.04 に最初から入っている（3.12.3 で確認）。manifest（YAML）はホストの PyYAML（開発機には `python3-yaml` 6.0.1 が入っている）で読み、無ければ open-webui コンテナの python3 で読む。Weaviate への問い合わせも open-webui コンテナの python3 から行うので、ステップ2以降の検査は open-webui が起動していることが前提になる。jq は使っていない。git は 0-1・0-2 だけで使い、履歴が無い環境では「対象外」になる。 |
+| ingest のイメージ | 開発機では `podman compose --profile batch build ingest` でビルドする（外部への通信が要る）。持ち込み先ではバンドルから読み込む。イメージが無い状態で `podman compose run` を実行するとビルドが始まってしまうので、`scripts/verify.sh` は先にイメージの有無を見て、無ければ × にする。`scripts/ingest.sh`（これから作る）も同じ形にする。 |
 
 ### ステップ8で確かめること（未確認）
 
@@ -156,3 +159,92 @@ RTX 5070 Ti（16,303 MiB）。`nvidia-smi` の使用量で、Windows 側が使�
   - Open WebUI の起動ログに、`CORS_ALLOW_ORIGIN` が `*` であるという警告が出ている。公開先は localhost だけだが、設定するかを検討する。
   - `OLLAMA_CONTEXT_LENGTH`（compose）と `config.yaml` の `llm.context_length` が二重管理になっている。verify は両者の一致を確かめているだけ。
 - **ステップ5**：2つのモデルを読み込んだ状態の空きは約 3.9 GB。評価で負荷が上がったときの VRAM を見る。
+
+### ステップ2
+
+- まとめ：（合格したときに書く）
+- 計画（2026-12-18 承認）で決まったこと：
+  - 1-1 の対象から、`profiles:` を持つサービス（都度実行の `ingest`）を除く。
+  - `config.yaml` に `ollama.base_url` と、`projects` の各項目の `weaviate_grpc_port` を足す。
+  - 2-5・2-6 は検証用のコレクション（`VerifyChunk`）に小さい1文書だけを登録して確かめ、終わったら消す。本物のコレクション（`Chunk`）には検証から書き込まない。そのために `ingest load` に `--collection` を用意する。2-7〜2-9 は本物を読むだけ。
+  - ライセンスの扱いは上の表の5。
+- 周回1（2026-12-18）：ねらい＝検証を先に書く／やったこと＝verify.sh に、0-4 の対象変更（既製サービスの `image:` とビルド定義の `FROM`）、curl から python3 への置き換え（1-6）、1-1 の対象（常駐だけ）、ステップ2の 2-1〜2-10 を入れた／結果＝実装前の `verify.sh step2` → ○7 ×9（× は 2-2〜2-10）。スクラッチ用の複製の中で違反を作り、0-4（13通り。未固定の FROM、変数の FROM、ビルド定義なし、多段の扱いなど）、1-1（`profiles:` の無い ingest、全サービスが都度実行）、2-1（PDF なし、1バイト変更）、1-6（応答の無いポート）が × になることを確認。ホストに PyYAML が無い場合（open-webui コンテナで manifest を読む経路）でも 2-1 が動くことを確認。複製は削除済み／次＝ロックファイル、Containerfile、イメージのビルド。
+- 周回2（2026-12-18）：ねらい＝イメージの土台を作り、計画の「まだ確かめられていない事項」を確かめる／やったこと＝ロックファイル（23 パッケージ、ハッシュつき）、`images/ingest/Containerfile`、`.containerignore`、compose の `ingest` サービス、`config.yaml` の2キーを作り、イメージをビルドした。外部へ出たのは、土台イメージの取得、`uv pip compile`、ビルド、`cr.weaviate.io` への問い合わせ1回。そのあと、ネットワークなしのコンテナで、入ったパッケージのライセンス情報とクライアントのソースを読んだ／結果＝`verify.sh step1` → ○12 ×0（0-4 は `image:` 3 件、`FROM` 1 件）。確かめた結果は下の表。pypdfium2 の同梱ライセンスに GPL 系の名称（例外条項つき）が出たので、止まる条件3で中断した（上の表の6）／次＝表の6の回答待ち。`ragstack/ingest/` は置き場だけで、中身はまだ無い。
+
+#### 固定した版（ステップ2）
+
+| 部品 | 版 | ダイジェスト・備考 |
+|---|---|---|
+| 土台のイメージ | `docker.io/library/python:3.12.16-slim-bookworm` | `sha256:44cf1793efa7c7a476bb0f2cff81443f4a072c90c1cb127e2924933daa3e8c64`。Python 3.12.16、pip 25.0.1、Debian 12（glibc 2.36）。コンテナ内の実行ユーザーは root |
+| ingest のイメージ | `localhost/offline-ai-stack/ingest:ver0` | 207 MB。ビルドは約5秒（土台を取得済みの場合） |
+| uv（開発機） | 0.10.12 | ロックファイルの生成だけに使う。イメージには入れない |
+
+#### Python パッケージとライセンス（ingest のイメージ、23 件）
+
+`images/ingest/requirements.lock` の全件。ライセンスは、イメージに入った各パッケージのメタデータの値（2026-12-18 に確認）。直接使うのは pypdfium2、weaviate-client、PyYAML、httpx の4つで、残りは間接依存。
+
+| パッケージ | 版 | ライセンス | 入った理由 |
+|---|---|---|---|
+| annotated-types | 0.8.0 | MIT | pydantic |
+| anyio | 4.16.0 | MIT | httpx |
+| Authlib | 1.9.12 | BSD-3-Clause | weaviate-client |
+| **certifi** | 2026.11.20 | **MPL-2.0（無改変で使用）** | httpcore、httpx、weaviate-client |
+| cffi | 2.1.1 | MIT-0 | cryptography |
+| cryptography | 51.0.1 | Apache-2.0 OR BSD-3-Clause | authlib、joserfc |
+| grpcio | 1.86.1 | Apache-2.0 | weaviate-client |
+| h11 | 0.16.0 | MIT | httpcore |
+| httpcore | 1.0.9 | BSD-3-Clause | httpx |
+| httpx | 0.28.1 | BSD-3-Clause | 直接、weaviate-client |
+| idna | 3.22 | BSD-3-Clause | anyio、httpx |
+| joserfc | 1.8.0 | BSD-3-Clause | authlib |
+| packaging | 26.4 | Apache-2.0 OR BSD-2-Clause | weaviate-client |
+| protobuf | 7.37.0 | BSD-3-Clause | weaviate-client |
+| pycparser | 3.12 | BSD-3-Clause | cffi |
+| pydantic | 2.14.4 | MIT | weaviate-client |
+| pydantic-core | 2.50.5 | MIT | pydantic |
+| pypdfium2 | 5.15.2 | 「BSD-3-Clause, Apache-2.0, dependency licenses」（メタデータの表記。同梱分は下） | 直接 |
+| PyYAML | 6.0.5 | MIT | 直接 |
+| typing-extensions | 4.16.0 | PSF-2.0 | anyio、grpcio、pydantic ほか |
+| typing-inspection | 0.4.5 | MIT | pydantic |
+| validators | 0.36.0 | MIT | weaviate-client |
+| weaviate-client | 4.25.1 | 「BSD 3-clause」（メタデータの表記） | 直接 |
+
+- 表の5の扱い（MIT、BSD、Apache-2.0、PSF-2.0、MIT-0、無改変の MPL-2.0）に当たらないものは、この一覧には無い。
+- joserfc は計画に書いていなかった間接依存（Authlib が求める）。
+
+#### pypdfium2 の同梱ライセンス（5.15.2。導入したのは manylinux2014 x86_64 の wheel）
+
+- 中身は PDFium 159.0.8149.0（`sourcebuild-toolchained`。V8・XFA なし）。`libpdfium.so` は 8.3 MB で、リンク先は libpthread、libm、libgcc_s、libc（どれも土台のイメージのもの。wheel には入っていない）。
+- pypdfium2 自体は Apache-2.0 または BSD-3-Clause（文書と例は CC-BY-4.0）。
+- wheel に入っているライセンス文書（`BUILD_LICENSES/`）を、本文の決まり文句で分けた結果：
+
+| 区分 | 文書 |
+|---|---|
+| BSD 形式 | pdfium、libopenjpeg、libjpeg_turbo（IJG の文書も付く）、`pbin_and_sbuild/libyuv` |
+| MIT 形式 | fast_float、lcms、pdfium-binaries、simdutf、`pbin_and_sbuild/brotli` |
+| Apache-2.0 | abseil、highway |
+| LLVM 例外つき Apache-2.0 | dragonbox（Boost 1.0 との選択）、`all_except_musl/llvm-libc` |
+| 固有の許諾文 | agg23（Anti-Grain Geometry 2.3）、freetype（FreeType Project License）、harfbuzz（"Old MIT"）、icu（Unicode License V3 と第三者の告知）、libpng（PNG Reference Library License）、libtiff、zlib |
+| ほかのビルド向け（ディレクトリ名から。導入した wheel に当たるかは未確認） | `android/`（3件）、`pbin_musl/musl`、`cibw_musl/libgcc_and_libstdc++`（GCC Runtime Library Exception と GPLv3）、`v8_xfa/`（6件） |
+
+- GPL の語が出る文書は、`cibw_musl/libgcc_and_libstdc++`、icu、`all_except_musl/llvm-libc`、dragonbox（LLVM 例外つきのほう）、`android/libunwind` の5つ。前の4つの中身は上の表の6に書いた。`android/libunwind` は llvm-libc と同じ LLVM 例外の条項。
+- pypdfium2 の README には「一部のビルドは libgcc の実行時ライブラリにリンクすることがある。使うビルドを確かめること」とある。導入した wheel は該当する（動的リンク）。
+
+#### 計画の「まだ確かめられていない事項」の結果（周回2まで）
+
+| 事項 | 結果 |
+|---|---|
+| クライアントでの `kagome_ja` の指定名 | `Tokenization.KAGOME_JA`（値は `kagome_ja`）がある。weaviate-client 4.25.1 の定義で確認 |
+| クライアントが接続時に外部へ出ようとしないか | **出ようとする。** 既定では、接続のたびに `https://pypi.org/pypi/weaviate-client/json` を取得して版を比べる（失敗しても無視される）。`skip_init_checks=True` を渡すと、この版の確認、gRPC の疎通確認、OIDC 設定の取得が行われない（`connect/v4.py` で確認）。実装では `skip_init_checks=True` を使い、疎通は自分で確かめる |
+| `self_provided()` を名前なしで呼べるか、`DataObject` に `vector` と `uuid` を同時に渡せるか | どちらも可。`self_provided(*, name=None, quantizer=None, vector_index_config=None)`、`DataObject(properties, uuid, vector, references)`。実際の登録での確認はこれから |
+| Python イメージのパッチつきタグとダイジェスト | 上の「固定した版」のとおり（3.12 系の最新パッチ） |
+| pypdfium2 の Linux x86_64 用 wheel | ある（manylinux2014）。同梱ライセンスは上のとおりで、表の6の判断待ち |
+| `cr.weaviate.io` 側のダイジェスト照合 | まだ HTTP 429（上の表の2） |
+| 抽出の質、埋め込みの文脈長、`work/` の所有者 | これから（実装後に確かめる） |
+
+- そのほかに分かったこと：weaviate を import すると、Authlib が「httpx のモジュールは非推奨」という警告を1行出す（動作に影響はない）。`podman compose run` は既定で端末を割り当てるので、スクリプトからは `-T` を付ける。イメージが無いと `run` がビルドを始める（上の「手順書に書く項目」）。
+
+#### 後のステップへの申し送り（ステップ2から）
+
+- **Weaviate の版を上げるとき**：`scripts/verify.sh` の 2-9（BM25 だけの検索）は GraphQL（`POST /v1/graphql`）に頼っている。GraphQL は公式ドキュメントで「非推奨」とされ、自前運用では 2027-05-01 までは有効、その後の最初のマイナー版から既定で無効になる。版を上げるときに置き換える。置き換え先の候補として、REST リファレンス（1.41.3）に `POST /v1/search/{collection}/bm25` の記載がある（**書式は未確認**）。検証のそれ以外（スキーマ、全件の読み出し、検証用コレクションの削除）は REST を使っている。
+- **ステップ6**：埋め込みモデルを替えると、ベクトルの次元が変わりうる。コレクションは最初に入れたベクトルの次元で固定されるので、次元の違うモデルに替えたときに「`ingest load` のやり直しだけ」で済ませる方法（コレクションの作り直しなど）は、ステップ6の計画で決める。

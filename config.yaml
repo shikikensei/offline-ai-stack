@@ -5,6 +5,8 @@ llm:
   context_length: 16384     # 仮。実機のVRAMで決める。compose.yaml の OLLAMA_CONTEXT_LENGTH と同じ値にする
 embedding:
   model: bge-m3             # 仮
+ollama:
+  base_url: http://ollama:11434   # LLM と埋め込みの呼び出し先（内部ネットワーク上の名前）
 retrieval:
   top_k: 5
   hybrid_alpha: 0.5
@@ -16,7 +18,10 @@ prompts:
 projects:                   # 検索先の解決に使う台帳
   - id: common
     weaviate_url: http://weaviate:8080
+    weaviate_grpc_port: 50051   # 公式クライアントは HTTP と gRPC の両方の口を使う
   - id: project_a
     weaviate_url: http://weaviate:8080
+    weaviate_grpc_port: 50051   # 公式クライアントは HTTP と gRPC の両方の口を使う
   - id: project_b
     weaviate_url: http://weaviate:8080
+    weaviate_grpc_port: 50051   # 公式クライアントは HTTP と gRPC の両方の口を使う

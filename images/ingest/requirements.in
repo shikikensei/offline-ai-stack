@@ -1,0 +1,8 @@
+# ingest イメージの依存（コードが直接 import するものだけを書く）。
+# 間接依存を含む全パッケージの版とハッシュは requirements.lock に固定する。
+# このファイルを変えたら scripts/lock.sh を実行し、ライセンスを確かめる（指示書2章-6）。
+
+pypdfium2==5.15.2        # PDF からのテキスト抽出
+weaviate-client==4.25.1  # Weaviate への登録（サーバ 1.41.x の対応版は 4.25.x）
+PyYAML==6.0.5            # config.yaml と manifest の読み込み
+httpx                    # Ollama の API の呼び出し（版の範囲は weaviate-client の指定に従う）

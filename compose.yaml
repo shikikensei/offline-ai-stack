@@ -1,7 +1,8 @@
 # ローカルRAG ver0 のサービス定義。
 # 起動: podman compose up -d（実体は podman-compose。scripts/setup-host.sh を参照）
 #
-# - イメージはタグとダイジェストで固定する。
+# - レジストリから取得するイメージはタグとダイジェストで固定する。自作イメージ（build: つき）は、
+#   ビルド定義の FROM を同じ形で固定する。
 # - 全サービスを内部専用ネットワーク rag-internal に載せる。ここからは外部へ出られない。
 # - ホストへ公開するポートは open-webui の localhost だけ。
 # - モデルの取得（外部への通信が要る）は compose の外で行う。scripts/pull-models.sh を参照。
@@ -70,6 +71,26 @@ services:
       RAG_EMBEDDING_ENGINE: ollama
     volumes:
       - ./data/open-webui:/app/backend/data
+    networks:
+      - rag-internal
+
+  ingest:
+    # 自作。取り込みバッチ（抽出と登録）。都度実行で、podman compose up -d では起動しない（profiles）。
+    #   実行: scripts/ingest.sh extract ／ scripts/ingest.sh load
+    #   ビルド（開発機だけ。外部への通信が要る）: podman compose --profile batch build ingest
+    # 題材と中間ファイルの場所は、環境変数 CORPUS_DIR・WORK_DIR で替えられる（検証で複製を使うため）。
+    build:
+      context: .
+      dockerfile: images/ingest/Containerfile
+    image: localhost/offline-ai-stack/ingest:ver0
+    profiles:
+      - batch
+    volumes:
+      # 題材は読むだけ。登録（load）はここを読まない
+      - ${CORPUS_DIR:-./corpus}:/corpus:ro
+      # 中間ファイル（抽出の結果）
+      - ${WORK_DIR:-./work}:/work
+      - ./config.yaml:/app/config.yaml:ro
     networks:
       - rag-internal
 

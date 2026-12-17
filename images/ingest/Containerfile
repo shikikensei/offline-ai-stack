@@ -1,0 +1,27 @@
+# ingest（取り込みバッチ）のイメージ。
+#
+# - 土台のイメージは、タグとダイジェストで固定する（指示書2章-8。scripts/verify.sh の 0-4 が確かめる）。
+# - 依存は requirements.lock から、ハッシュを照合して入れる。wheel だけを使い、ソースからのビルドはしない。
+# - 実行時には何も取得しない（pip も実行しない）。
+#
+# ビルド（開発機だけ。外部への通信が要る）:
+#   podman compose --profile batch build ingest
+# ビルドの context はリポジトリの直下（compose.yaml の build: を参照）。送るファイルは .containerignore で絞っている。
+
+FROM docker.io/library/python:3.12.16-slim-bookworm@sha256:44cf1793efa7c7a476bb0f2cff81443f4a072c90c1cb127e2924933daa3e8c64
+
+# .pyc を書かない。出力をためずに、すぐ表示する。
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1
+
+WORKDIR /app
+
+COPY images/ingest/requirements.lock /tmp/requirements.lock
+RUN pip install --no-cache-dir --disable-pip-version-check \
+      --require-hashes --no-deps --only-binary :all: \
+      -r /tmp/requirements.lock \
+ && rm /tmp/requirements.lock
+
+COPY ragstack/ /app/ragstack/
+
+ENTRYPOINT ["python", "-m", "ragstack.ingest"]
