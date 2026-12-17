@@ -4,10 +4,10 @@
 
 ## いまの状態
 - ステップ：2（取り込み）。ブランチ `step2-ingest`。計画は 2026-12-18 に承認済み
-- 状態：中断（止まる条件3。ライセンスの判断が必要。下の表の6）
-- 直近の検証：scripts/verify.sh step1 → ○12 ×0 －0。scripts/verify.sh step2 → ○7 ×9（× は 2-2〜2-10。検証とイメージの土台までで、ingest の中身はまだ無い）（2026-12-18）
-- 次にやること：表の6の回答を受けてから、ingest の実装（抽出 → 1文書で登録 → 全文書）。回答がAなら、いまのイメージのまま続けられる
-- 人への依頼：表の6の判断（pypdfium2 などのコンパイル済みパッケージが、土台のイメージの libgcc に動的リンクしている件）
+- 状態：人の確認待ち（止まる条件1。合格）
+- 直近の検証：scripts/verify.sh all → ○22 ×0 －0、終了コード0（2026-12-18。常時検査が6、ステップ1が6、ステップ2が10。約25秒）
+- 次にやること：人の確認（`docs/loop.md` 6.3）。承認されたら、ステップ3（質問応答）を新しいセッションで始める
+- 人への依頼：①`work/` の `pages.jsonl` を数ページ開き、本文が読める形か（文字化け、語順の乱れ）を確かめる。開き方は README の「取り込み方法」の最後。②指示書2章-6に、ライセンスの扱い（下の表の5・6）を反映する。③よければ main への取り込みとタグ（`ver0-step2`）
 
 ## 人に決めてほしいこと・指示書との食い違い
 | # | 日付 | 内容 | 選択肢とおすすめ | 結果 |
@@ -17,7 +17,7 @@
 | 3 | 2026-12-16 | 0-4（compose のイメージをすべてタグとダイジェストで固定）と自作イメージ。自作イメージ（`rag-api` など）はビルド前にダイジェストが決まらない | 0-4 の対象をレジストリから取得するイメージに限る（おすすめ）／自作イメージも含める | 2026-12-16 決定。0-4 の対象は、レジストリから取得するイメージ。自作イメージは、Containerfile の FROM をタグとダイジェストで固定し、パッケージはロックファイルで固定する。指示書の文言は人が直す（main への取り込みのあと）。verify.sh は今は全 `image:` 行を対象にしている。自作イメージを足すステップで、直された文言に合わせる。2026-12-18：指示書の文言が直された（コミット f292444）。verify.sh の 0-4 を合わせた（ステップ2の周回1） |
 | 4 | 2026-12-16 | ステップ1のタグ（`ver0-step1`）がまだ無い。`docs/loop.md` 6.1 では、次のステップを始める前提になっている | 人が 6.3 の手順で付ける | 2026-12-18 確認。タグ `ver0-step1` が付いている |
 | 5 | 2026-12-18 | ライセンスの扱い（指示書2章-6、仮置きした判断7）。weaviate-client の依存に certifi（MPL-2.0）が必ず入る。ロック後の一覧には PSF-2.0（typing_extensions など）と MIT-0（cffi など）も出る見込み | MPL-2.0 を無改変の依存に限って認める（おすすめ）／MPL-2.0 は不可とし、公式クライアントを使わない | 2026-12-18 決定。①MPL-2.0 のパッケージは、改変せずに依存として使う場合に限り可（certifi に限らない）。該当するものは、この進捗メモと部品一覧に、名称・版・ライセンス・「無改変で使用」を明記する。MPL-2.0 のファイルを改変する必要が出たら、止まって報告する。②PSF-2.0 と MIT-0 は寛容ライセンスとして扱う（止まらない）。③指示書2章-6への反映は人が行う（**未了**） |
-| 6 | 2026-12-18 | 計画で「出たら止まって報告する」とした GPL 系の名称（例外条項つき）が出た。①pypdfium2 5.15.2 の `libpdfium.so` が、`libgcc_s.so.1` に動的リンクしている。`libgcc_s.so.1` は wheel の中ではなく、土台のイメージ（Debian bookworm）のパッケージ `libgcc-s1` 12.2.0 のもの。ライセンスは GPL-3 ＋ GCC Runtime Library Exception（実行時ライブラリ例外）。②同じリンクは pypdfium2 に限らない。weaviate-client の依存の grpcio・pydantic-core・cryptography・protobuf も `libgcc_s.so.1` にリンクしており、grpcio と protobuf は `libstdc++`（同じライセンス）にもリンクしている。Python 本体はリンクしていない。③pypdfium2 の wheel に入っているライセンス文書のうち、GPL の語が出るのは4つ。`cibw_musl/libgcc_and_libstdc++.txt`（実行時ライブラリ例外と GPLv3 の本文。ディレクトリ名は musl 向けビルド用で、導入した wheel は glibc 向けの manylinux2014）、`icu.txt`（ビルド用スクリプト `pkg.m4`・`config.guess` の告知。どちらも例外条項つき）、`all_except_musl/llvm-libc.txt` と `dragonbox-Apache2-LLVM.txt`（LLVM 例外つき Apache-2.0 の本文にある、GPLv2 のソフトと組み合わせる場合の条項）。そのほかの同梱ライセンスは下の「pypdfium2 の同梱ライセンス」のとおり | A：土台のイメージに入っている実行時ライブラリ（libgcc・libstdc++＝GPL-3＋実行時ライブラリ例外、glibc＝LGPL）への動的リンクは、無改変で使う限り可とする。指示書2章-6の「コンテナとして使うだけのもの」と同じく一覧に書く（おすすめ。いまのイメージのまま続けられる）／B：pypdfium2 をやめ、Python だけで書かれた抽出ライブラリに替える（計画の変更になる。②のリンクは weaviate-client の依存に残る）／C：コンパイル済みのパッケージを使わない（公式クライアントも使えなくなり、計画を作り直す） | |
+| 6 | 2026-12-18 | 計画で「出たら止まって報告する」とした GPL 系の名称（例外条項つき）が出た。①pypdfium2 5.15.2 の `libpdfium.so` が、`libgcc_s.so.1` に動的リンクしている。`libgcc_s.so.1` は wheel の中ではなく、土台のイメージ（Debian bookworm）のパッケージ `libgcc-s1` 12.2.0 のもの。ライセンスは GPL-3 ＋ GCC Runtime Library Exception（実行時ライブラリ例外）。②同じリンクは pypdfium2 に限らない。weaviate-client の依存の grpcio・pydantic-core・cryptography・protobuf も `libgcc_s.so.1` にリンクしており、grpcio と protobuf は `libstdc++`（同じライセンス）にもリンクしている。Python 本体はリンクしていない。③pypdfium2 の wheel に入っているライセンス文書のうち、GPL の語が出るのは5つ（ここに挙げる4つと、同じ LLVM 例外の条項を持つ `android/libunwind.txt`）。`cibw_musl/libgcc_and_libstdc++.txt`（実行時ライブラリ例外と GPLv3 の本文。ディレクトリ名は musl 向けビルド用で、導入した wheel は glibc 向けの manylinux2014）、`icu.txt`（ビルド用スクリプト `pkg.m4`・`config.guess` の告知。どちらも例外条項つき）、`all_except_musl/llvm-libc.txt` と `dragonbox-Apache2-LLVM.txt`（LLVM 例外つき Apache-2.0 の本文にある、GPLv2 のソフトと組み合わせる場合の条項）。そのほかの同梱ライセンスは下の「pypdfium2 の同梱ライセンス」のとおり | A：土台のイメージに入っている実行時ライブラリ（libgcc・libstdc++＝GPL-3＋実行時ライブラリ例外、glibc＝LGPL）への動的リンクは、無改変で使う限り可とする。指示書2章-6の「コンテナとして使うだけのもの」と同じく一覧に書く（おすすめ。いまのイメージのまま続けられる）／B：pypdfium2 をやめ、Python だけで書かれた抽出ライブラリに替える（計画の変更になる。②のリンクは weaviate-client の依存に残る）／C：コンパイル済みのパッケージを使わない（公式クライアントも使えなくなり、計画を作り直す） | 2026-12-18 決定：A。方針は次のとおり。①自作コードが import するパッケージが、土台のイメージの実行時ライブラリに動的リンクすることは可。対象は、LGPL のライブラリ（glibc など）と、実行時ライブラリ例外つきの GPL のライブラリ（libgcc、libstdc++ など）。どちらも無改変で使う場合に限る。②例外条項の付かない GPL・AGPL のライブラリへのリンクが見つかったら、止まって報告する。③リンク先のライブラリの名称・版・ライセンスを、この進捗メモと部品一覧に書く（下の「リンク先の実行時ライブラリ」）。④指示書2章-6への反映は人が行う（**未了**） |
 
 ## 手順書に書く項目
 
@@ -37,7 +37,12 @@
 | 再起動 | 自動再起動の設定（restart）は入れていない。WSL を再起動した後は `podman compose up -d` を実行する。 |
 | モデルの取得 | `scripts/pull-models.sh` は開発機だけで使う。持ち込み先では `./models` をバンドルから復元する。 |
 | 検証スクリプトが使う道具 | `scripts/verify.sh` はホスト側で bash、awk、grep、sed、find、python3（標準ライブラリだけ）、podman と、cp・rm・mktemp などの基本コマンドを使う。curl は使わない（2026-12-18 に python3 へ置き換えた）。python3 は Ubuntu 24.04 に最初から入っている（3.12.3 で確認）。manifest（YAML）はホストの PyYAML（開発機には `python3-yaml` 6.0.1 が入っている）で読み、無ければ open-webui コンテナの python3 で読む。Weaviate への問い合わせも open-webui コンテナの python3 から行うので、ステップ2以降の検査は open-webui が起動していることが前提になる。jq は使っていない。git は 0-1・0-2 だけで使い、履歴が無い環境では「対象外」になる。 |
-| ingest のイメージ | 開発機では `podman compose --profile batch build ingest` でビルドする（外部への通信が要る）。持ち込み先ではバンドルから読み込む。イメージが無い状態で `podman compose run` を実行するとビルドが始まってしまうので、`scripts/verify.sh` は先にイメージの有無を見て、無ければ × にする。`scripts/ingest.sh`（これから作る）も同じ形にする。 |
+| ingest のイメージ | 開発機では `podman compose --profile batch build ingest` でビルドする（外部への通信が要る）。持ち込み先ではバンドルから読み込む。イメージが無い状態で `podman compose run` を実行するとビルドが始まってしまうので、`scripts/ingest.sh` と `scripts/verify.sh` は先にイメージの有無を見て、無ければ止まる（検証では × にする）。 |
+| 取り込みの手順 | 中間ファイルと DB の中身はバンドルに入れない（指示書 8-4）。持ち込み先では、題材の PDF を `corpus/` に置き、サービスを起動してから `scripts/ingest.sh extract` → `scripts/ingest.sh load` → `scripts/verify.sh step2` の順に実行する。開発機での実測：extract は約3秒（2文書、67 ページ）、load は約4秒（105 チャンク。埋め込みモデルが読み込まれていない状態からだと約12秒）、`verify.sh step2` は約13秒。 |
+| ingest 実行時の表示 | `scripts/ingest.sh` を実行するたびに、`AuthlibDeprecationWarning: The httpx module is deprecated; please use httpx2 instead.` と、その次の1行が表示される。weaviate-client の依存（Authlib）が出すもので、動作に影響はない。失敗したときは、podman が最後に `Error: executing … exit status 1` の1行を足す（ingest の終了コードがそのまま返っている）。 |
+| 中間ファイルの所有者 | ingest のコンテナも、コンテナ内で root として動く。`work/` の中身はホストの実行ユーザーの所有になる（uid 1000、ディレクトリ 755、ファイル 644 で確認）。権限の調整は不要だった。`corpus/` は読み取り専用でマウントしている。 |
+| 題材と中間ファイルの置き場所 | 既定はリポジトリの `corpus/` と `work/`。環境変数 `CORPUS_DIR`・`WORK_DIR` で替えられる（検証が複製を使うための仕組み。`scripts/ingest.sh` が絶対パスに直して compose に渡す）。 |
+| ステップ2の検証の前提 | `scripts/verify.sh step2` は、3つのサービスが起動していること、ingest のイメージがあること、題材が置かれて extract と load が済んでいることが前提。検証の途中で、検証用のコレクション `VerifyChunk` を作って消す（本物の `Chunk` は読むだけ）。 |
 
 ### ステップ8で確かめること（未確認）
 
@@ -162,7 +167,7 @@ RTX 5070 Ti（16,303 MiB）。`nvidia-smi` の使用量で、Windows 側が使�
 
 ### ステップ2
 
-- まとめ：（合格したときに書く）
+- まとめ：取り込み（`ingest extract`／`ingest load`）を作った。自作イメージ `localhost/offline-ai-stack/ingest:ver0` の中で、pypdfium2 で抽出し、Ollama の `/api/embed` で埋め込み、公式クライアントで Weaviate に登録する。2文書（67 ページ）から 105 チャンク（`b-hgv-001` が 87、`b-hgv-002` が 18。ベクトルは 1024 次元）を、コレクション `Chunk` に登録した。`scripts/verify.sh step2` の 2-1〜2-10 が ○。分かったこと：weaviate-client は既定で接続のたびに PyPI へ版を問い合わせる（`skip_init_checks=True` で止めた）。コンパイル済みのパッケージは、土台のイメージの libgcc・libstdc++ に動的リンクする（上の表の6で可と決定）。残した課題：`cr.weaviate.io` 側のダイジェスト照合（表の2）、指示書2章-6への反映（人）、抽出の質の目視（人）、manifest から外した文書の後始末（下の申し送り）。
 - 計画（2026-12-18 承認）で決まったこと：
   - 1-1 の対象から、`profiles:` を持つサービス（都度実行の `ingest`）を除く。
   - `config.yaml` に `ollama.base_url` と、`projects` の各項目の `weaviate_grpc_port` を足す。
@@ -170,6 +175,8 @@ RTX 5070 Ti（16,303 MiB）。`nvidia-smi` の使用量で、Windows 側が使�
   - ライセンスの扱いは上の表の5。
 - 周回1（2026-12-18）：ねらい＝検証を先に書く／やったこと＝verify.sh に、0-4 の対象変更（既製サービスの `image:` とビルド定義の `FROM`）、curl から python3 への置き換え（1-6）、1-1 の対象（常駐だけ）、ステップ2の 2-1〜2-10 を入れた／結果＝実装前の `verify.sh step2` → ○7 ×9（× は 2-2〜2-10）。スクラッチ用の複製の中で違反を作り、0-4（13通り。未固定の FROM、変数の FROM、ビルド定義なし、多段の扱いなど）、1-1（`profiles:` の無い ingest、全サービスが都度実行）、2-1（PDF なし、1バイト変更）、1-6（応答の無いポート）が × になることを確認。ホストに PyYAML が無い場合（open-webui コンテナで manifest を読む経路）でも 2-1 が動くことを確認。複製は削除済み／次＝ロックファイル、Containerfile、イメージのビルド。
 - 周回2（2026-12-18）：ねらい＝イメージの土台を作り、計画の「まだ確かめられていない事項」を確かめる／やったこと＝ロックファイル（23 パッケージ、ハッシュつき）、`images/ingest/Containerfile`、`.containerignore`、compose の `ingest` サービス、`config.yaml` の2キーを作り、イメージをビルドした。外部へ出たのは、土台イメージの取得、`uv pip compile`、ビルド、`cr.weaviate.io` への問い合わせ1回。そのあと、ネットワークなしのコンテナで、入ったパッケージのライセンス情報とクライアントのソースを読んだ／結果＝`verify.sh step1` → ○12 ×0（0-4 は `image:` 3 件、`FROM` 1 件）。確かめた結果は下の表。pypdfium2 の同梱ライセンスに GPL 系の名称（例外条項つき）が出たので、止まる条件3で中断した（上の表の6）／次＝表の6の回答待ち。`ragstack/ingest/` は置き場だけで、中身はまだ無い。
+- 周回3（2026-12-18）：ねらい＝表の6の決定（A）を受けて ingest を実装し、1文書で通してから全文書に広げる／やったこと＝`ragstack/`（config、targets、ingest の manifest・extract・chunk・embed・store・cli）と `scripts/ingest.sh` を作成。`b-hgv-002` を検証用のコレクション（`VerifyChunk`）に登録して、定義・件数・ベクトルを確かめた（18 件。2回目も 18 件で ID も同じ）。それを消してから、全文書を `Chunk` に登録した。失敗時の動き（接続先・モデル名・文脈長の誤り5通り、抽出と引数の誤り8通り）を、複製と検証用のコレクションだけで確かめた／結果＝`verify.sh step2` → ○16 ×0（実装後の1回目で通過。約13秒）。`verify.sh all` → ○22 ×0 －0／次＝README に取り込み方法を足し、コミットして人の確認待ち。
+- 周回4（2026-12-18）：ねらい＝ステップ2の検査が形だけになっていないかを確かめる（合格のあと。検査は変えていない）／やったこと＝スクラッチ用ディレクトリの複製だけを使った。①2-2・2-3・2-7・2-8・2-9 の判定に、78 通りの入力（そのままのもの5、わざと壊したもの 73）を与えた。②`scripts/ingest.sh` を、まねの4種類（何でも受け入れる、いつも失敗する、2回目の登録で1件増える、接続先のキーを読むファイルが2つ）に差し替えて `verify.sh step2` を実行した。③`podman-compose --dry-run up -d` で、起動の動きを確かめた／結果＝①壊した入力はすべて ×、そのままの入力は ○。②順に、2-4・2-5・2-6 が ×、2-4・2-5・2-6 が ×、2-6 が ×（18 件と 19 件）、2-10 が ×。どの場合も、検証用のコレクションは消えており、`Chunk` は 105 件のまま。③`ingest` はビルドも起動もされず、既存の3つのコンテナは作り直されない／次＝コミットして人の確認待ち。
 
 #### 固定した版（ステップ2）
 
@@ -230,21 +237,58 @@ RTX 5070 Ti（16,303 MiB）。`nvidia-smi` の使用量で、Windows 側が使�
 - GPL の語が出る文書は、`cibw_musl/libgcc_and_libstdc++`、icu、`all_except_musl/llvm-libc`、dragonbox（LLVM 例外つきのほう）、`android/libunwind` の5つ。前の4つの中身は上の表の6に書いた。`android/libunwind` は llvm-libc と同じ LLVM 例外の条項。
 - pypdfium2 の README には「一部のビルドは libgcc の実行時ライブラリにリンクすることがある。使うビルドを確かめること」とある。導入した wheel は該当する（動的リンク）。
 
-#### 計画の「まだ確かめられていない事項」の結果（周回2まで）
+#### リンク先の実行時ライブラリ（表の6の方針による記録）
+
+自作コードが import するパッケージ（`requirements.lock` の 23 件）のうち、コンパイル済みの部分を持つのは7つ（pypdfium2、grpcio、protobuf、pydantic-core、cryptography、cffi、PyYAML）。それぞれの共有ライブラリのリンク先を `ldd` で調べた（2026-12-18、ネットワークなしのコンテナ）。リンク先はすべて土台のイメージ（Debian bookworm）のパッケージで、wheel の中に同梱された共有ライブラリは無かった。解決できないリンク先も無かった。
+
+| Debian パッケージ | 版 | ライブラリ | ライセンス（パッケージの copyright による） | リンクしているパッケージ |
+|---|---|---|---|---|
+| libc6（glibc） | 2.36-9+deb12u14 | libc.so.6、libm.so.6、libpthread.so.0、libdl.so.2、librt.so.1、ld-linux-x86-64.so.2 | LGPL-2.1 以降 | 7つすべて |
+| libgcc-s1 | 12.2.0-14+deb12u1 | libgcc_s.so.1 | GPL-3 以降＋GCC Runtime Library Exception 3.1 | pypdfium2、grpcio、protobuf、pydantic-core、cryptography |
+| libstdc++6 | 12.2.0-14+deb12u1 | libstdc++.so.6 | GPL-3 以降＋GCC Runtime Library Exception 3.1 | grpcio、protobuf |
+
+- どれも無改変で使う。例外条項の付かない GPL・AGPL のライブラリへのリンクは、この7つには無い。
+- ステップ7への申し送り：部品一覧（`components.md`）に、この表（リンク先のライブラリの名称・版・ライセンス）を載せる。自作イメージごとに `ldd` で調べる処理が要る。
+
+#### 計画の「まだ確かめられていない事項」の結果（周回3まで）
 
 | 事項 | 結果 |
 |---|---|
 | クライアントでの `kagome_ja` の指定名 | `Tokenization.KAGOME_JA`（値は `kagome_ja`）がある。weaviate-client 4.25.1 の定義で確認 |
 | クライアントが接続時に外部へ出ようとしないか | **出ようとする。** 既定では、接続のたびに `https://pypi.org/pypi/weaviate-client/json` を取得して版を比べる（失敗しても無視される）。`skip_init_checks=True` を渡すと、この版の確認、gRPC の疎通確認、OIDC 設定の取得が行われない（`connect/v4.py` で確認）。実装では `skip_init_checks=True` を使い、疎通は自分で確かめる |
-| `self_provided()` を名前なしで呼べるか、`DataObject` に `vector` と `uuid` を同時に渡せるか | どちらも可。`self_provided(*, name=None, quantizer=None, vector_index_config=None)`、`DataObject(properties, uuid, vector, references)`。実際の登録での確認はこれから |
+| `self_provided()` を名前なしで呼べるか、`DataObject` に `vector` と `uuid` を同時に渡せるか | どちらも可。`self_provided(*, name=None, quantizer=None, vector_index_config=None)`、`DataObject(properties, uuid, vector, references)`。実際の登録でも確かめた。コレクションの定義では、ベクトルは名前つき（`default`、hnsw、cosine）として作られ、登録したベクトルも `default` の名前で入る（1024 次元） |
 | Python イメージのパッチつきタグとダイジェスト | 上の「固定した版」のとおり（3.12 系の最新パッチ） |
-| pypdfium2 の Linux x86_64 用 wheel | ある（manylinux2014）。同梱ライセンスは上のとおりで、表の6の判断待ち |
+| pypdfium2 の Linux x86_64 用 wheel | ある（manylinux2014）。同梱ライセンスは上のとおりで、表の6で可と決定 |
 | `cr.weaviate.io` 側のダイジェスト照合 | まだ HTTP 429（上の表の2） |
-| 抽出の質、埋め込みの文脈長、`work/` の所有者 | これから（実装後に確かめる） |
+| 日本語PDFの抽出の質 | 2文書とも全ページからテキストが取れた（67 ページ、テキストの無いページは 0。`b-hgv-001` が 63,064 文字、`b-hgv-002` が 12,561 文字）。抜き出して見た範囲では、文字化けと語順の乱れは無かった。行の区切りは CR+LF で返る。行末のハイフンは、制御文字 U+0002 に置き換わり、改行を詰めた形で返る（`b-hgv-001` に 18 か所、`b-hgv-002` に 4 か所）。中間ファイルには抽出したままを残し、登録のときに LF とハイフンに直している。人の目視はこれから |
+| 埋め込みの文脈長（800 文字が収まるか） | 収まった。埋め込んだトークンは、`b-hgv-001` が 87 チャンクで 40,097（平均 461）、`b-hgv-002` が 18 チャンクで 3,415（平均 190）。`truncate: false` で呼んでおり、文脈長を超えると Ollama は HTTP 400（`the input length exceeds the context length`）を返す。これは検証用の入力（意味のない4万文字）で確かめた。黙って切り詰められることはない |
+| rootless での `work/` の所有者、`:ro` のマウント | `work/` の中身はホストの実行ユーザー（uid 1000）の所有になった。`corpus/` の読み取り専用マウントも、そのまま読めた。調整は不要 |
+| `podman compose run` の終了コード（計画の表には無い。2-4 が頼る） | コンテナの終了コードがそのまま返る（成功 0、拒否・失敗 1、引数の誤り 2） |
 
 - そのほかに分かったこと：weaviate を import すると、Authlib が「httpx のモジュールは非推奨」という警告を1行出す（動作に影響はない）。`podman compose run` は既定で端末を割り当てるので、スクリプトからは `-T` を付ける。イメージが無いと `run` がビルドを始める（上の「手順書に書く項目」）。
 
+#### 計画から変えた点（ステップ2）
+
+| # | 変えた点 | 理由 |
+|---|---|---|
+| 1 | `.containerignore` を「要るものだけを戻す」形にした（ビルドに送るのは `images/` と `ragstack/` だけ） | 除くものを並べる形だと、後から増えたディレクトリを除き忘れる |
+| 2 | `scripts/ingest.sh` は、イメージの有無を先に見る、`-T` を付ける、`CORPUS_DIR`・`WORK_DIR` を絶対パスに直す | イメージが無いと `podman compose run` がビルド（外部への通信）を始める。既定では端末を割り当てるので、スクリプトから呼べない。`./` で始まらない相対パスは、名前つきボリュームと解釈される |
+| 3 | 0-4 は、compose の `build:` が指すファイルに加えて、`Containerfile`・`Dockerfile` という名前のファイルも調べる。`build:` があるのにビルド定義を読めないときも × にする | compose から参照されていないビルド定義を見落とさないため（厳しくする方向の変更） |
+| 4 | 埋め込みを `truncate: false` で呼ぶ（計画では、応答の `prompt_eval_count` を見て切り詰めを判断するとしていた） | 超えたらエラーになるので、黙って切られることがない。判断の手間も要らない |
+| 5 | Weaviate への接続に `skip_init_checks=True` を付け、疎通（準備完了の確認、gRPC 経由の件数の問い合わせ）を自前で確かめる | 既定のままだと、接続のたびに PyPI へ版を問い合わせる（指示書2章-5）。計画の「止める設定があれば使う」に当たる |
+| 6 | 登録の前に、テキストを2点だけ整える（CR+LF → LF、U+0002 → `-`）。中間ファイルは抽出したまま | 計画には書いていなかった。制御文字が本文に残ると、キーワード検索と LLM への入力の両方に障る。抽出側ではなく登録側に置いたのは、やり直しやすいため |
+| 7 | チャンクの本文は前後の空白を除く。`page_start`・`page_end` は、空白を除いた本文の最初と最後の文字のページ。空白だけの区間はチャンクにしない | ページの区切りの改行だけが掛かったチャンクが、隣のページにまたがると数えられるのを防ぐ |
+| 8 | `ingest extract` は、PDF のページ数が manifest の `pages` と違う文書も拒否する（計画では、SHA-256 の不一致と、ファイルが無い場合だけを書いていた） | 全ページを拾えていない中間ファイルを残さない |
+| 9 | `ingest extract` は、拒否した文書があっても残りを処理し、最後に終了コード1を返す。`ingest load` は、1文書でも失敗したらそこで止まる | 抽出の拒否は文書ごとの問題。登録の失敗は設定やサービスの問題であることが多い |
+| 10 | 計画に無いファイル：`ragstack/__init__.py`、`ragstack/ingest/__init__.py`、`ragstack/ingest/__main__.py` | Python のパッケージとして動かすために要る |
+| 11 | 計画に無い間接依存：joserfc 1.8.0（BSD-3-Clause） | Authlib が求める。ロックして分かった |
+
 #### 後のステップへの申し送り（ステップ2から）
+
+- **ステップ3**：`Chunk` のベクトルは名前つき（`default`）で入っている。検索のときの指定は、計画の段階で公式ドキュメントを確かめる。キーワード検索の対象は `text` だけ（ほかの文字列のプロパティは完全一致の絞り込み用で、検索の対象にしていない）。`text` のトークナイズは英語の文書にも `kagome_ja` が掛かる（英語の語のキーワード検索でも返ることは、検証用のコレクションで確かめた）。コレクションの既定で、英語のストップワード（`stopwords.preset: en`）が有効になっている。接続先は `ragstack/targets.py` の `resolve_target` で引き、接続には `skip_init_checks=True` を付ける（`ragstack/ingest/store.py` の `connect` と同じ）。
+- **ステップ6（追記）**：`ingest load` は、文書ごとに「既存チャンクを消す → 入れる」の順で動く（1回の操作ではない）。入れる段で失敗すると、その文書のチャンクが無い状態で止まる（原因を直してやり直せば戻る）。次元の違うベクトルを入れようとした場合が、これに当たる。
+- **ステップ8**：自作イメージ（`localhost/offline-ai-stack/ingest:ver0`）もバンドルに入れる。持ち込み先での取り込みは、上の「手順書に書く項目」の「取り込みの手順」。
+- **manifest から文書を外したとき**：その文書の中間ファイル（`work/<project_id>/<doc_id>/`）と登録済みのチャンクは、自動では消えない（2-7 が × になるので気づける）。消す手段は作っていない。必要になったら、その時点の計画に入れる。
 
 - **Weaviate の版を上げるとき**：`scripts/verify.sh` の 2-9（BM25 だけの検索）は GraphQL（`POST /v1/graphql`）に頼っている。GraphQL は公式ドキュメントで「非推奨」とされ、自前運用では 2027-05-01 までは有効、その後の最初のマイナー版から既定で無効になる。版を上げるときに置き換える。置き換え先の候補として、REST リファレンス（1.41.3）に `POST /v1/search/{collection}/bm25` の記載がある（**書式は未確認**）。検証のそれ以外（スキーマ、全件の読み出し、検証用コレクションの削除）は REST を使っている。
 - **ステップ6**：埋め込みモデルを替えると、ベクトルの次元が変わりうる。コレクションは最初に入れたベクトルの次元で固定されるので、次元の違うモデルに替えたときに「`ingest load` のやり直しだけ」で済ませる方法（コレクションの作り直しなど）は、ステップ6の計画で決める。

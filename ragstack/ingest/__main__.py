@@ -1,2 +1,7 @@
-print("ingest: まだ実装していない")
-raise SystemExit(1)
+"""python -m ragstack.ingest の入口（ingest イメージの ENTRYPOINT）。"""
+
+import sys
+
+from .cli import main
+
+sys.exit(main())
