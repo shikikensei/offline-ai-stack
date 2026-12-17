@@ -4,10 +4,10 @@
 
 ## いまの状態
 - ステップ：2（取り込み）。ブランチ `step2-ingest`。計画は 2026-12-18 に承認済み
-- 状態：人の確認待ち（止まる条件1。合格）
+- 状態：人の確認待ち（止まる条件1。合格）。あわせて、下の表の7（ライセンスの方針に関わる事実）の判断が要る
 - 直近の検証：scripts/verify.sh all → ○22 ×0 －0、終了コード0（2026-12-18。常時検査が6、ステップ1が6、ステップ2が10。約25秒）
 - 次にやること：人の確認（`docs/loop.md` 6.3）。承認されたら、ステップ3（質問応答）を新しいセッションで始める
-- 人への依頼：①`work/` の `pages.jsonl` を数ページ開き、本文が読める形か（文字化け、語順の乱れ）を確かめる。開き方は README の「取り込み方法」の最後。②指示書2章-6に、ライセンスの扱い（下の表の5・6）を反映する。③よければ main への取り込みとタグ（`ver0-step2`）
+- 人への依頼：①`work/` の `pages.jsonl` を数ページ開き、本文が読める形か（文字化け、語順の乱れ）を確かめる。開き方は README の「取り込み方法」の最後。②下の表の7を決める（土台のイメージの Python にある、使っていないモジュールのリンク先）。③指示書2章-6に、ライセンスの扱い（下の表の5・6・7）を反映する。④よければ main への取り込みとタグ（`ver0-step2`）
 
 ## 人に決めてほしいこと・指示書との食い違い
 | # | 日付 | 内容 | 選択肢とおすすめ | 結果 |
@@ -18,6 +18,7 @@
 | 4 | 2026-12-16 | ステップ1のタグ（`ver0-step1`）がまだ無い。`docs/loop.md` 6.1 では、次のステップを始める前提になっている | 人が 6.3 の手順で付ける | 2026-12-18 確認。タグ `ver0-step1` が付いている |
 | 5 | 2026-12-18 | ライセンスの扱い（指示書2章-6、仮置きした判断7）。weaviate-client の依存に certifi（MPL-2.0）が必ず入る。ロック後の一覧には PSF-2.0（typing_extensions など）と MIT-0（cffi など）も出る見込み | MPL-2.0 を無改変の依存に限って認める（おすすめ）／MPL-2.0 は不可とし、公式クライアントを使わない | 2026-12-18 決定。①MPL-2.0 のパッケージは、改変せずに依存として使う場合に限り可（certifi に限らない）。該当するものは、この進捗メモと部品一覧に、名称・版・ライセンス・「無改変で使用」を明記する。MPL-2.0 のファイルを改変する必要が出たら、止まって報告する。②PSF-2.0 と MIT-0 は寛容ライセンスとして扱う（止まらない）。③指示書2章-6への反映は人が行う（**未了**） |
 | 6 | 2026-12-18 | 計画で「出たら止まって報告する」とした GPL 系の名称（例外条項つき）が出た。①pypdfium2 5.15.2 の `libpdfium.so` が、`libgcc_s.so.1` に動的リンクしている。`libgcc_s.so.1` は wheel の中ではなく、土台のイメージ（Debian bookworm）のパッケージ `libgcc-s1` 12.2.0 のもの。ライセンスは GPL-3 ＋ GCC Runtime Library Exception（実行時ライブラリ例外）。②同じリンクは pypdfium2 に限らない。weaviate-client の依存の grpcio・pydantic-core・cryptography・protobuf も `libgcc_s.so.1` にリンクしており、grpcio と protobuf は `libstdc++`（同じライセンス）にもリンクしている。Python 本体はリンクしていない。③pypdfium2 の wheel に入っているライセンス文書のうち、GPL の語が出るのは5つ（ここに挙げる4つと、同じ LLVM 例外の条項を持つ `android/libunwind.txt`）。`cibw_musl/libgcc_and_libstdc++.txt`（実行時ライブラリ例外と GPLv3 の本文。ディレクトリ名は musl 向けビルド用で、導入した wheel は glibc 向けの manylinux2014）、`icu.txt`（ビルド用スクリプト `pkg.m4`・`config.guess` の告知。どちらも例外条項つき）、`all_except_musl/llvm-libc.txt` と `dragonbox-Apache2-LLVM.txt`（LLVM 例外つき Apache-2.0 の本文にある、GPLv2 のソフトと組み合わせる場合の条項）。そのほかの同梱ライセンスは下の「pypdfium2 の同梱ライセンス」のとおり | A：土台のイメージに入っている実行時ライブラリ（libgcc・libstdc++＝GPL-3＋実行時ライブラリ例外、glibc＝LGPL）への動的リンクは、無改変で使う限り可とする。指示書2章-6の「コンテナとして使うだけのもの」と同じく一覧に書く（おすすめ。いまのイメージのまま続けられる）／B：pypdfium2 をやめ、Python だけで書かれた抽出ライブラリに替える（計画の変更になる。②のリンクは weaviate-client の依存に残る）／C：コンパイル済みのパッケージを使わない（公式クライアントも使えなくなり、計画を作り直す） | 2026-12-18 決定：A。方針は次のとおり。①自作コードが import するパッケージが、土台のイメージの実行時ライブラリに動的リンクすることは可。対象は、LGPL のライブラリ（glibc など）と、実行時ライブラリ例外つきの GPL のライブラリ（libgcc、libstdc++ など）。どちらも無改変で使う場合に限る。②例外条項の付かない GPL・AGPL のライブラリへのリンクが見つかったら、止まって報告する。③リンク先のライブラリの名称・版・ライセンスを、この進捗メモと部品一覧に書く（下の「リンク先の実行時ライブラリ」）。④指示書2章-6への反映は人が行う（**未了**） |
+| 7 | 2026-12-18 | 表の6の方針（例外条項の付かない GPL・AGPL のライブラリへのリンクが見つかったら報告する）に関わる事実。①ingest の実行中（`extract` と `load`）に読み込まれた共有ライブラリを全部調べた。例外条項の付かない GPL・AGPL のライブラリは**読み込まれていない**（一覧は下の「リンク先の実行時ライブラリ」）。②ただし、土台のイメージの Python には、ingest が使っていない標準モジュールで、次のライブラリにリンクしているものがある。`readline` → libreadline8（GPL-3+）、`_gdbm`（`dbm.gnu`）→ libgdbm6（GPL-3+）、`_dbm`（`dbm.ndbm`）→ libdb5.3（Sleepycat）。自作コードも、導入した 23 パッケージも、ingest の実行中にこれらを読み込んでいない（実測）。③Python の標準モジュール経由で読み込まれるライブラリに、これまでの方針に名前の出ていないライセンスがある。zlib（Zlib）、libbz2（bzip2 の BSD 系ライセンス）、liblzma（パブリックドメイン）。 | A：このまま進める。②は土台のイメージの中身（指示書2章-6の「コンテナとして使うだけのもの」）として一覧に書き、自作コードでは `readline` と `dbm` を import しない決まりにする。③は寛容ライセンスとして扱う。ステップ7の一覧生成で、実行中に読み込まれる共有ライブラリを調べ、②に当たるものがあれば警告する（おすすめ）／B：A に加えて、いまの段階で `scripts/verify.sh` に検査を足す（ingest の実行中に読み込まれる共有ライブラリに、②のものが無いこと）。指示書13章に無い検査なので、指示書への追記が要る／C：自作イメージから②のモジュールを取り除く（Containerfile で該当のファイルを消す）。土台のイメージの Python を変えることになる | （未決定） |
 
 ## 手順書に書く項目
 
@@ -167,7 +168,7 @@ RTX 5070 Ti（16,303 MiB）。`nvidia-smi` の使用量で、Windows 側が使�
 
 ### ステップ2
 
-- まとめ：取り込み（`ingest extract`／`ingest load`）を作った。自作イメージ `localhost/offline-ai-stack/ingest:ver0` の中で、pypdfium2 で抽出し、Ollama の `/api/embed` で埋め込み、公式クライアントで Weaviate に登録する。2文書（67 ページ）から 105 チャンク（`b-hgv-001` が 87、`b-hgv-002` が 18。ベクトルは 1024 次元）を、コレクション `Chunk` に登録した。`scripts/verify.sh step2` の 2-1〜2-10 が ○。分かったこと：weaviate-client は既定で接続のたびに PyPI へ版を問い合わせる（`skip_init_checks=True` で止めた）。コンパイル済みのパッケージは、土台のイメージの libgcc・libstdc++ に動的リンクする（上の表の6で可と決定）。残した課題：`cr.weaviate.io` 側のダイジェスト照合（表の2）、指示書2章-6への反映（人）、抽出の質の目視（人）、manifest から外した文書の後始末（下の申し送り）。
+- まとめ：取り込み（`ingest extract`／`ingest load`）を作った。自作イメージ `localhost/offline-ai-stack/ingest:ver0` の中で、pypdfium2 で抽出し、Ollama の `/api/embed` で埋め込み、公式クライアントで Weaviate に登録する。2文書（67 ページ）から 105 チャンク（`b-hgv-001` が 87、`b-hgv-002` が 18。ベクトルは 1024 次元）を、コレクション `Chunk` に登録した。`scripts/verify.sh step2` の 2-1〜2-10 が ○。分かったこと：weaviate-client は既定で接続のたびに PyPI へ版を問い合わせる（`skip_init_checks=True` で止めた）。コンパイル済みのパッケージは、土台のイメージの libgcc・libstdc++ に動的リンクする（上の表の6で可と決定）。残した課題：`cr.weaviate.io` 側のダイジェスト照合（表の2）、表の7の判断（人）、指示書2章-6への反映（人）、抽出の質の目視（人）、manifest から外した文書の後始末（下の申し送り）。
 - 計画（2026-12-18 承認）で決まったこと：
   - 1-1 の対象から、`profiles:` を持つサービス（都度実行の `ingest`）を除く。
   - `config.yaml` に `ollama.base_url` と、`projects` の各項目の `weaviate_grpc_port` を足す。
@@ -177,6 +178,7 @@ RTX 5070 Ti（16,303 MiB）。`nvidia-smi` の使用量で、Windows 側が使�
 - 周回2（2026-12-18）：ねらい＝イメージの土台を作り、計画の「まだ確かめられていない事項」を確かめる／やったこと＝ロックファイル（23 パッケージ、ハッシュつき）、`images/ingest/Containerfile`、`.containerignore`、compose の `ingest` サービス、`config.yaml` の2キーを作り、イメージをビルドした。外部へ出たのは、土台イメージの取得、`uv pip compile`、ビルド、`cr.weaviate.io` への問い合わせ1回。そのあと、ネットワークなしのコンテナで、入ったパッケージのライセンス情報とクライアントのソースを読んだ／結果＝`verify.sh step1` → ○12 ×0（0-4 は `image:` 3 件、`FROM` 1 件）。確かめた結果は下の表。pypdfium2 の同梱ライセンスに GPL 系の名称（例外条項つき）が出たので、止まる条件3で中断した（上の表の6）／次＝表の6の回答待ち。`ragstack/ingest/` は置き場だけで、中身はまだ無い。
 - 周回3（2026-12-18）：ねらい＝表の6の決定（A）を受けて ingest を実装し、1文書で通してから全文書に広げる／やったこと＝`ragstack/`（config、targets、ingest の manifest・extract・chunk・embed・store・cli）と `scripts/ingest.sh` を作成。`b-hgv-002` を検証用のコレクション（`VerifyChunk`）に登録して、定義・件数・ベクトルを確かめた（18 件。2回目も 18 件で ID も同じ）。それを消してから、全文書を `Chunk` に登録した。失敗時の動き（接続先・モデル名・文脈長の誤り5通り、抽出と引数の誤り8通り）を、複製と検証用のコレクションだけで確かめた／結果＝`verify.sh step2` → ○16 ×0（実装後の1回目で通過。約13秒）。`verify.sh all` → ○22 ×0 －0／次＝README に取り込み方法を足し、コミットして人の確認待ち。
 - 周回4（2026-12-18）：ねらい＝ステップ2の検査が形だけになっていないかを確かめる（合格のあと。検査は変えていない）／やったこと＝スクラッチ用ディレクトリの複製だけを使った。①2-2・2-3・2-7・2-8・2-9 の判定に、78 通りの入力（そのままのもの5、わざと壊したもの 73）を与えた。②`scripts/ingest.sh` を、まねの4種類（何でも受け入れる、いつも失敗する、2回目の登録で1件増える、接続先のキーを読むファイルが2つ）に差し替えて `verify.sh step2` を実行した。③`podman-compose --dry-run up -d` で、起動の動きを確かめた／結果＝①壊した入力はすべて ×、そのままの入力は ○。②順に、2-4・2-5・2-6 が ×、2-4・2-5・2-6 が ×、2-6 が ×（18 件と 19 件）、2-10 が ×。どの場合も、検証用のコレクションは消えており、`Chunk` は 105 件のまま。③`ingest` はビルドも起動もされず、既存の3つのコンテナは作り直されない／次＝コミットして人の確認待ち。
+- 周回5（2026-12-18）：ねらい＝表の6の方針に照らして、実行中に読み込まれる共有ライブラリを、Python 本体が使うものまで確かめる／やったこと＝ingest の `extract` と `load` を1つのプロセスで動かし（登録先は検証用のコレクション。終わってから消した）、`/proc/self/maps` から共有ライブラリを全部拾って、Debian パッケージとライセンスを引いた／結果＝読み込まれたのは 9 パッケージ。例外条項の付かない GPL・AGPL のものは無い。一方、土台のイメージの Python には、使っていないモジュール（`readline`、`_gdbm`、`_dbm`）で GPL-3+ などのライブラリにリンクしているものがあると分かった／次＝表の7として人の判断を仰ぐ（検査とコードは変えていない）。
 
 #### 固定した版（ステップ2）
 
@@ -239,16 +241,26 @@ RTX 5070 Ti（16,303 MiB）。`nvidia-smi` の使用量で、Windows 側が使�
 
 #### リンク先の実行時ライブラリ（表の6の方針による記録）
 
-自作コードが import するパッケージ（`requirements.lock` の 23 件）のうち、コンパイル済みの部分を持つのは7つ（pypdfium2、grpcio、protobuf、pydantic-core、cryptography、cffi、PyYAML）。それぞれの共有ライブラリのリンク先を `ldd` で調べた（2026-12-18、ネットワークなしのコンテナ）。リンク先はすべて土台のイメージ（Debian bookworm）のパッケージで、wheel の中に同梱された共有ライブラリは無かった。解決できないリンク先も無かった。
+2つの方法で調べた（2026-12-18。どちらもコンテナの中で実行）。
 
-| Debian パッケージ | 版 | ライブラリ | ライセンス（パッケージの copyright による） | リンクしているパッケージ |
+1. 導入した 23 パッケージのうち、コンパイル済みの部分を持つ7つ（pypdfium2、grpcio、protobuf、pydantic-core、cryptography、cffi、PyYAML）の共有ライブラリを `ldd` で調べた。リンク先は、下の表で「直接」と書いた3つだけ。wheel の中に同梱された共有ライブラリは無く、解決できないリンク先も無かった。
+2. ingest を実際に動かし（`extract` と `load` を1つのプロセスで実行。登録先は検証用のコレクション）、終わった時点でそのプロセスが読み込んでいた共有ライブラリを `/proc/self/maps` から全部拾った。Python 本体の標準モジュール（`_ssl`、`_ctypes` など 32 個）が読み込むものも含む。
+
+| Debian パッケージ | 版 | ライブラリ | ライブラリのライセンス（パッケージの copyright による） | 読み込む側 |
 |---|---|---|---|---|
-| libc6（glibc） | 2.36-9+deb12u14 | libc.so.6、libm.so.6、libpthread.so.0、libdl.so.2、librt.so.1、ld-linux-x86-64.so.2 | LGPL-2.1 以降 | 7つすべて |
-| libgcc-s1 | 12.2.0-14+deb12u1 | libgcc_s.so.1 | GPL-3 以降＋GCC Runtime Library Exception 3.1 | pypdfium2、grpcio、protobuf、pydantic-core、cryptography |
-| libstdc++6 | 12.2.0-14+deb12u1 | libstdc++.so.6 | GPL-3 以降＋GCC Runtime Library Exception 3.1 | grpcio、protobuf |
+| libc6（glibc） | 2.36-9+deb12u14 | libc.so.6、libm.so.6、libpthread.so.0、libdl.so.2、librt.so.1、ld-linux-x86-64.so.2 | LGPL-2.1 以降 | 直接（7つすべて）、Python 本体 |
+| libgcc-s1 | 12.2.0-14+deb12u1 | libgcc_s.so.1 | GPL-3 以降＋GCC Runtime Library Exception 3.1 | 直接（pypdfium2、grpcio、protobuf、pydantic-core、cryptography） |
+| libstdc++6 | 12.2.0-14+deb12u1 | libstdc++.so.6 | GPL-3 以降＋GCC Runtime Library Exception 3.1 | 直接（grpcio、protobuf） |
+| libffi8 | 3.4.4-1 | libffi.so.8 | Expat（MIT） | Python の `_ctypes`（pypdfium2 が使う） |
+| libssl3 | 3.0.22-1~deb12u2 | libssl.so.3、libcrypto.so.3 | Apache-2.0 | Python の `_ssl`、`_hashlib` |
+| zlib1g | 1:1.2.13.dfsg-1 | libz.so.1 | Zlib | Python の `zlib`、`binascii` |
+| libbz2-1.0 | 1.0.8-5+b1 | libbz2.so.1.0 | BSD-variant（bzip2 のライセンス） | Python の `_bz2` |
+| liblzma5 | 5.4.1-1+deb12u2 | liblzma.so.5 | PD（パブリックドメイン） | Python の `_lzma` |
+| libuuid1 | 2.38.1-5+deb12u3 | libuuid.so.1 | BSD-3-clause | Python の `_uuid` |
 
-- どれも無改変で使う。例外条項の付かない GPL・AGPL のライブラリへのリンクは、この7つには無い。
-- ステップ7への申し送り：部品一覧（`components.md`）に、この表（リンク先のライブラリの名称・版・ライセンス）を載せる。自作イメージごとに `ldd` で調べる処理が要る。
+- どれも無改変で使う。ingest の実行中に、例外条項の付かない GPL・AGPL のライブラリは読み込まれていない。
+- 土台のイメージの Python には、ingest が読み込んでいない標準モジュールで、次のライブラリにリンクしているものがある（上の表の7）：`readline` → libreadline8 8.2-1.3（GPL-3+）、`_gdbm` → libgdbm6 1.23-3（GPL-3+）、`_dbm` → libdb5.3 5.3.28+dfsg2-1（Sleepycat and BSD-3-clause）。そのほかの読み込んでいないモジュール（`_curses`、`_sqlite3`、`_crypt`、`nis` など）のリンク先は、ライセンスを個別には確かめていない。
+- ステップ7への申し送り：部品一覧（`components.md`）に、この表（リンク先のライブラリの名称・版・ライセンス）を載せる。自作イメージごとに、実行中に読み込まれる共有ライブラリを調べる処理が要る。certifi（MPL-2.0・無改変で使用）の明記も、部品一覧の側はステップ7で行う。
 
 #### 計画の「まだ確かめられていない事項」の結果（周回3まで）
 
