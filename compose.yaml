@@ -92,14 +92,20 @@ services:
     #   イメージが無いまま podman compose up -d を実行すると、ビルド（外部への通信）が始まる。
     #   持ち込み先では、先にバンドルからイメージを読み込む。
     # config.yaml か prompts/ を変えたら、podman restart rag-api で読み直す（起動時に1回だけ読む）。
+    # 質問ごとの記録（トレース）を traces/ に書く。見るときは scripts/trace.sh を使う。
     build:
       context: .
       dockerfile: images/rag-api/Containerfile
     image: localhost/offline-ai-stack/rag-api:ver0
     container_name: rag-api
+    environment:
+      # トレースの時刻と、日付ごとのファイル名を日本時間にする（無いと UTC になる）
+      TZ: Asia/Tokyo
     volumes:
       - ./config.yaml:/app/config.yaml:ro
       - ./prompts:/app/prompts:ro
+      # トレースの置き場（書き込む）。無ければ podman compose up -d が作る。コンテナの中の場所は ragstack/trace.py と合わせる
+      - ./traces:/traces
     networks:
       - rag-internal
 

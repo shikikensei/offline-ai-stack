@@ -26,12 +26,17 @@ log = logging.getLogger("ragstack.api")
 
 
 class PipelineError(Exception):
-    """質問に答えられなかった。メッセージは、そのまま利用者に見せる。status は HTTP ステータス。"""
+    """質問に答えられなかった。メッセージは、そのまま利用者に見せる。status は HTTP ステータス。
 
-    def __init__(self, message: str, *, status: int, kind: str):
+    answer と thinking は、生成の途中で失敗したときに、そこまでに受け取った本文と思考（トレースに残す）。
+    """
+
+    def __init__(self, message: str, *, status: int, kind: str, answer: str = "", thinking: str = ""):
         super().__init__(message)
         self.status = status
         self.kind = kind
+        self.answer = answer
+        self.thinking = thinking
 
 
 @dataclass(frozen=True)
@@ -46,12 +51,12 @@ class Retrieved:
 
 @dataclass(frozen=True)
 class Answer:
-    """回答。content は本文に出典を付けたもの（思考は含まない）。"""
+    """回答。content は、本文（body）に出典を付けたもの（思考は含まない）。"""
 
     content: str
-    sources: int          # 出典の件数
-    answer_chars: int     # 本文の字数（出典を除く）
-    thinking_chars: int   # 思考の字数（中身は返さない）
+    body: str             # 本文（出典を除く）
+    thinking: str         # 思考（利用者には返さない。トレースに残す）
+    sources: list         # 出典にしたチャンク（検索結果の要素。番号の順）
     stats: dict           # Ollama の集計（done_reason、prompt_eval_count、eval_count など）
 
 
@@ -91,6 +96,17 @@ class Pipeline:
         self._prompts = prompt_files.load_prompts(config, base_dir)
         # 台帳（projects）の誤りは、最初の質問を待たずに、起動時に見つける
         resolve_search_targets(config, None)
+        # トレースに残す実行時設定（指示書5.3）。LLM名、埋め込みモデル名、top_k などは、上で読んで、質問のたびに
+        # 実際に使っている値。チャンクの設定は、登録（ingest load）が使うもので、ここでは使わない。起動時に
+        # config.yaml から読んだ値を控える（登録のあとで config.yaml を変えると、登録済みのチャンクとは食い違う）。
+        self.runtime_config = {
+            "llm": {"model": self._llm_model, "context_length": self._context_length},
+            "embedding": {"model": self._embedding_model},
+            "retrieval": {"top_k": self._top_k, "hybrid_alpha": self._alpha},
+            "chunk": {"size": require(config, "chunk", "size", int), "overlap": require(config, "chunk", "overlap", int)},
+            "prompts": {"system": require(config, "prompts", "system", str), "user": require(config, "prompts", "user", str)},
+            "api": {"model_id": self.model_id},
+        }
 
     def _embed(self, question: str) -> list[float]:
         embedder = embed.Embedder(self._ollama_url, self._embedding_model)
@@ -144,23 +160,24 @@ class Pipeline:
     def answer(self, retrieved: Retrieved) -> Answer:
         """LLM の応答を最後まで読み、本文に出典を付けて返す（stream なしの応答に使う）。"""
         stream = self.open_answer(retrieved)
-        parts, thinking_chars = [], 0
+        parts, thinking = [], []
         try:
             for kind, text in stream:
                 if kind == "content":
                     parts.append(text)
                 else:
-                    thinking_chars += len(text)
+                    thinking.append(text)
         except llm.LLMError as e:
-            raise PipelineError(f"LLM の応答を最後まで受け取れませんでした: {e}", status=502, kind="server_error") from None
+            raise PipelineError(f"LLM の応答を最後まで受け取れませんでした: {e}", status=502, kind="server_error",
+                                answer="".join(parts), thinking="".join(thinking)) from None
         finally:
             stream.close()
         body = "".join(parts).strip()
         if not body:
-            raise PipelineError(empty_answer_message(stream.stats), status=502, kind="server_error")
+            raise PipelineError(empty_answer_message(stream.stats), status=502, kind="server_error",
+                                thinking="".join(thinking))
         tail, sources = citations.sources_tail(body, retrieved.hits)
-        return Answer(content=body + tail, sources=sources, answer_chars=len(body),
-                      thinking_chars=thinking_chars, stats=stream.stats)
+        return Answer(content=body + tail, body=body, thinking="".join(thinking), sources=sources, stats=stream.stats)
 
 
 def empty_answer_message(stats: dict) -> str:

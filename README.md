@@ -2,7 +2,7 @@
 
 完全オフラインで動くローカルRAGとAIエージェントを、段階的に作るプロジェクト。LLMをはじめ、部品は設定で入れ替えられるようにする。
 
-- 現在の段階：**ver0（骨格）** のステップ3（質問応答）まで。進み具合は `docs/progress.md`
+- 現在の段階：**ver0（骨格）** のステップ4（トレース）まで。進み具合は `docs/progress.md`
 - 構成：Ollama / Weaviate / 自作RAG API / Open WebUI / RAGAS を Podman（podman compose）で動かす
 - 利用者は日本語で質問し、日本語と英語の文書を検索して、日本語で回答を受け取る
 
@@ -18,10 +18,10 @@
 | `eval/questions-review.md` | 評価セットの確認用一覧 |
 | `compose.yaml` | サービス定義（常駐：ollama / weaviate / rag-api / open-webui、都度実行：ingest） |
 | `config.yaml` | モデル、検索パラメータ、接続先などの設定 |
-| `ragstack/` | 自作コード（設定の読み込み、接続先の解決、取り込み、質問応答の API） |
+| `ragstack/` | 自作コード（設定の読み込み、接続先の解決、取り込み、質問応答の API、トレース） |
 | `prompts/` | LLM への指示文（日本語）。システムプロンプトと、資料と質問を並べる枠 |
 | `images/` | 自作イメージのビルド定義と、依存のロックファイル |
-| `scripts/` | ホスト準備、起動、モデル取得、取り込み、検証のスクリプト |
+| `scripts/` | ホスト準備、起動、モデル取得、取り込み、トレースの表示、検証のスクリプト |
 | `docs/progress.md` | 進捗メモ（いまの状態、人に決めてほしいこと、手順書に書く項目、周回の記録） |
 
 ## 起動方法
@@ -47,7 +47,7 @@ scripts/verify.sh step1
 ```
 
 - 画面は `http://localhost:3000`（Open WebUI）。このPCからだけ開ける。
-- 止めるときは `podman compose down`。データ（`./data`、`./models`）は残る。
+- 止めるときは `podman compose down`。データ（`./data`、`./models`、`./traces`）は残る。
 - `rag-api` のイメージが無いまま `podman compose up -d` を実行すると、その場でビルド（外部への通信）が始まる。先に手順3を済ませる。
 - 動いている状態で `rag-api` のイメージを作り直したときは、`podman compose up -d --force-recreate rag-api` で、`rag-api` のコンテナだけを作り直す。イメージのタグが同じなので、`podman compose up -d` だけでは、動いているコンテナが古いイメージのまま残る。ほかのサービスは動いたままでよい。
 - `podman compose` は、`PODMAN_COMPOSE_PROVIDER` が設定されていないと docker-compose を呼ぶことがある。`~/.bashrc` が読まれない環境（他のスクリプト、cron など）からは `scripts/up.sh` を使う。
@@ -116,8 +116,35 @@ print(json.load(urllib.request.urlopen(req, timeout=300))["choices"][0]["message
 - 英語の文書にしか書かれていないことは、文書に出てくる表記（略語、型式、固有名詞）を質問に入れると見つかりやすい。日本語だけの質問では、拾えないことがある。
 - `config.yaml`（モデル、`top_k`、`hybrid_alpha` など）か `prompts/` のファイルを変えたら、`podman restart rag-api` を実行する。`rag-api` は起動時に1回だけ読む。
 - 内容に誤りがあると、`rag-api` は起動せずに終わる。`podman ps -a` で状態を見て、`podman logs rag-api` の最後の行（「エラー: …」）で理由を確かめる。
-- `podman logs rag-api` には、質問ごとに件数と所要時間が1行で出る。質問文と回答は出ない。
+- `podman logs rag-api` には、質問ごとに `trace_id`、結果、件数、所要時間が1行で出る。質問文と回答は出ない（下の「トレース」で見る）。
 - 回答が返らずにエラーが表示されたときは、文言に理由が書かれている（Weaviate か Ollama が起動していない、など）。`podman compose up -d` で起動し直してから、もう一度質問する。`rag-api` の再起動は要らない。
+
+## トレース（質問ごとの記録）
+
+質問を1つ受け付けるたびに、`rag-api` が、質問、拾ったチャンク、LLM に渡したプロンプト、回答、思考、そのときの設定、所要時間を、1行の JSON にして残す。あとから「なぜこの回答になったか」をたどるためのもの。
+
+```bash
+# 新しい順の一覧（時刻、結果、trace_id、利用者、質問の先頭 30 字）。既定は 20 件。件数は -n で変える
+scripts/trace.sh list
+scripts/trace.sh list -n 50
+
+# 1件を表示する（質問 → 拾ったチャンク → プロンプト → 思考 → 回答 → 出典 の順）。長いので、ページャに渡すと読みやすい
+scripts/trace.sh show <trace_id> | less
+
+# コマンドで確かめる（すべて ○ なら終了コード0。LLM を2回呼ぶ）
+scripts/verify.sh step4
+```
+
+- 置き場は `traces/YYYY-MM-DD.jsonl`（日付ごとに1ファイル。1行が質問1件）。`traces/` は、最初の `podman compose up -d` が作る。
+- `trace_id` は、`scripts/trace.sh list` の一覧、`podman logs rag-api` の質問ごとの行、`rag-api` の応答（JSON の `trace_id`）に出る。Open WebUI の画面には出ない。画面で聞いた質問は、聞いた直後に `scripts/trace.sh list -n 1` を実行すると、いちばん上に出る。
+- `scripts/trace.sh` は、`rag-api` のコンテナの中で動く。`rag-api` が起動していないと使えない。
+- 時刻は日本時間（`compose.yaml` の `rag-api` の `TZ`）。日付の区切りも日本時間。一覧に出る時刻は、質問を受け付けた時刻。
+- 利用者の欄には、Open WebUI が転送してくる利用者のID（英数字の並び）が入る。名前やメールアドレスは入らない。どのID が誰かは、Open WebUI の管理者の画面（ユーザーの一覧）で確かめる。
+- 回答できなかった質問（検索先や LLM が止まっていた、など）と、回答の途中で画面を閉じた質問も、1行ずつ残る（結果の欄が「失敗」「切断」になる）。形の誤った要求は残らない。
+- 設定の欄は、その回答に使った値（LLM、埋め込みモデル、`top_k` など）。チャンクの大きさだけは、`rag-api` を起動したときの `config.yaml` の値で、題材を登録したときの値とは限らない（登録のあとで `config.yaml` を変えた場合）。
+- トレースは自動では消えない。目安は、質問1件で約 30KB（1,000 件で約 30MB）。要らなくなった日のファイルは、手で消してよい（`rm traces/2026-12-31.jsonl` のように、日付のファイルごと）。
+- 質問、題材の本文、回答がそのまま入っている。git には入れない（`.gitignore` で除いてある）。人に渡すときは、中身を確かめる。
+- `traces/` に書き込めないと、`rag-api` は起動せずに終わる（`podman logs rag-api` の最後の行に理由が出る）。動いている途中で書けなくなったとき（空き容量が無い、など）は、回答は返し、`podman logs rag-api` に「トレースを書けなかった」の行が出る。
 
 ## 依存の版の決め方
 

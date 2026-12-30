@@ -7,17 +7,20 @@
 - 受け取るのは JSON だけ（フォームは読まない）。
 - 利用者のID は、Open WebUI が転送してくるヘッダ（X-OpenWebUI-User-Id）から受け取る。無ければ「無し」として扱う。
 - 思考モードの出力は返さない。回答の本文と出典だけを返す（指示書4.3）。
-- ログには、質問ごとに件数と所要時間を1行で出す。質問文、拾ったチャンク、回答は出さない。
+- 質問として受け付けた要求は、終わり方（成功・失敗・切断）によらず、トレースに1行残す（指示書5.3。書き出し先を
+  決めるのは ragstack/trace.py）。応答には trace_id を入れる。形の誤った要求（400・404）は残さない。
+- ログには、質問ごとに trace_id、件数、所要時間を1行で出す。質問文、拾ったチャンク、回答は出さない（トレースにある）。
 - 時間のかかる処理（埋め込み、検索、生成）は、別のスレッドで動かす（標準ライブラリの asyncio.to_thread）。
   stream のときは、同期のジェネレータを StreamingResponse に渡す（Starlette が別のスレッドで1つずつ取り出す）。
 """
 
 import asyncio
+import datetime
 import json
 import logging
 import sys
+import threading
 import time
-import uuid
 from pathlib import Path
 
 from starlette.applications import Starlette
@@ -27,9 +30,10 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse, StreamingResponse
 from starlette.routing import Route
 
+from .. import trace
 from ..config import DEFAULT_PATH, ConfigError, load_config
 from . import citations, llm
-from .pipeline import Pipeline, PipelineError, Retrieved, empty_answer_message
+from .pipeline import Answer, Pipeline, PipelineError, Retrieved, empty_answer_message
 
 USER_ID_HEADER = "x-openwebui-user-id"   # Open WebUI の ENABLE_FORWARD_USER_INFO_HEADERS で付くヘッダ
 
@@ -37,6 +41,9 @@ USER_ID_HEADER = "x-openwebui-user-id"   # Open WebUI の ENABLE_FORWARD_USER_IN
 # 送るたびに、受け手が切断していないかが分かる。切断していれば、そこで生成をやめる。
 KEEPALIVE_SECONDS = 1.0
 KEEPALIVE_LINE = ": keep-alive\n\n"
+
+INTERNAL_ERROR_MESSAGE = "rag-api の中でエラーが起きました（podman logs rag-api で詳細を見てください）"
+CANCELLED_MESSAGE = "回答を返す前に、処理が取り消されました"
 
 log = logging.getLogger("ragstack.api")
 
@@ -51,10 +58,15 @@ def _setup_logging() -> None:
     log.propagate = False
 
 
-def _error(status: int, message: str, kind: str) -> JSONResponse:
-    """OpenAI 形式のエラー。message は利用者に見せる文（日本語）。"""
-    return JSONResponse({"error": {"message": message, "type": kind, "param": None, "code": None}},
-                        status_code=status)
+def _error(status: int, message: str, kind: str, trace_id: str | None = None) -> JSONResponse:
+    """OpenAI 形式のエラー。message は利用者に見せる文（日本語）。
+
+    質問として受け付けたあとの失敗には、trace_id を付ける（トレースに1行残っている）。
+    """
+    payload: dict = {"error": {"message": message, "type": kind, "param": None, "code": None}}
+    if trace_id is not None:
+        payload["trace_id"] = trace_id
+    return JSONResponse(payload, status_code=status)
 
 
 class BadRequest(Exception):
@@ -87,76 +99,114 @@ def _question(body: dict) -> str:
     raise BadRequest("messages に、role が user のメッセージがありません")
 
 
-def _completion(pipeline: Pipeline, completion_id: str, created: int, content: str, stats: dict) -> dict:
-    prompt_tokens = stats.get("prompt_eval_count") if isinstance(stats.get("prompt_eval_count"), int) else 0
-    completion_tokens = stats.get("eval_count") if isinstance(stats.get("eval_count"), int) else 0
-    return {
-        "id": completion_id,
-        "object": "chat.completion",
-        "created": created,
-        "model": pipeline.model_id,
-        "choices": [{
-            "index": 0,
-            "message": {"role": "assistant", "content": content},
-            "finish_reason": "length" if stats.get("done_reason") == "length" else "stop",
-        }],
-        "usage": {"prompt_tokens": prompt_tokens, "completion_tokens": completion_tokens,
-                  "total_tokens": prompt_tokens + completion_tokens},
-    }
+def _seconds(value: float | None) -> str:
+    return "-" if value is None else "%.2f秒" % value
 
 
-def _log_done(*, stream: bool, retrieved: Retrieved, started: float, generate_started: float,
-              first_content: float | None, sources: int, answer_chars: int, thinking_chars: int, result: str) -> None:
-    now = time.monotonic()
-    log.info(
-        "質問応答 stream=%s 結果=%s 検索=%d件 出典=%d件 埋め込み=%.2f秒 検索=%.2f秒 生成=%.2f秒 本文の最初まで=%s 合計=%.2f秒 思考=%d字 本文=%d字",
-        "true" if stream else "false", result, len(retrieved.hits), sources,
-        retrieved.embed_seconds, retrieved.search_seconds, now - generate_started,
-        "-" if first_content is None else "%.2f秒" % (first_content - generate_started),
-        now - started, thinking_chars, answer_chars)
+def _milliseconds(value: float | None) -> int | None:
+    return None if value is None else round(value * 1000)
 
 
-class _StreamRun:
-    """stream の応答1回分。events() が SSE の行を1つずつ作り、finish() が後始末（接続を閉じる、ログを1行出す）をする。
+class _Run:
+    """質問1件分（受け付けてから、応答が終わるまで）の記録。
 
-    finish() は、応答が終わったとき（受け手が途中で切断したときも）に Starlette から呼ばれる。
-    受け手が切断すると、events() は途中の yield で止まったままになり、続きは実行されないので、
-    後始末を events() の中だけに書くと、接続が閉じられず、ログも出ない（実機で確かめた）。
+    finish() が後始末（LLM との接続を閉じる、ログを1行出す、トレースを1行書く）をする。終わり方（成功・失敗・切断）に
+    よらず、必ず1回だけ行う（何回呼ばれても、2回目からは何もしない）。
+    - stream なし：応答を返す前に呼ぶ。
+    - stream あり：[DONE] を送る前に呼ぶ（[DONE] が届いた時点で、トレースの行がある）。応答が終わったとき
+      （受け手が途中で切断したときも）にも、Starlette から呼ばれる。受け手が切断すると、events() は途中の yield で
+      止まったままになり、続きは実行されないので、後始末を events() の中だけに書くと、接続が閉じられず、
+      ログもトレースも残らない（実機で確かめた）。
     """
 
-    def __init__(self, pipeline: Pipeline, retrieved: Retrieved, chat: llm.ChatStream,
-                 completion_id: str, created: int, started: float, generate_started: float):
+    def __init__(self, pipeline: Pipeline, *, received: datetime.datetime, started: float,
+                 user: str | None, question: str, stream: bool):
+        self.trace_id = trace.new_trace_id()
+        self._completion_id = "chatcmpl-" + self.trace_id
+        self._created = int(time.time())
         self._pipeline = pipeline
-        self._retrieved = retrieved
-        self._chat = chat
-        self._completion_id = completion_id
-        self._created = created
-        self._started = started
-        self._generate_started = generate_started
-        self._parts: list[str] = []
-        self._thinking_chars = 0
-        self._sources = 0
+        self._received = received            # 要求を受けた時刻（トレースの timestamp）
+        self._started = started              # 同じ時点の、経過時間を測るための値
+        self._user = user
+        self._question = question
+        self._stream = stream
+        self._retrieved: Retrieved | None = None
+        self._generate_started: float | None = None
+        self._chat: llm.ChatStream | None = None
+        self._parts: list[str] = []          # 回答の本文（出典を除く）
+        self._thinking: list[str] = []       # 思考（利用者には返さない。トレースに残す）
+        self._sources: list = []             # 出典にしたチャンク
         self._first_content: float | None = None
-        self._result = "切断"   # 最後まで流せなかったとき（受け手が切断したとき）に残る値
+        self._result = "切断"                # 最後まで流せなかったとき（受け手が切断したとき）に残る値
+        self._error: str | None = None
         self._finished = False
+        self._lock = threading.Lock()
+
+    # ---- 進み具合の記録 ----
+
+    def searched(self, retrieved: Retrieved) -> None:
+        """検索が済んだ。ここから先が「生成」の時間になる。"""
+        self._retrieved = retrieved
+        self._generate_started = time.monotonic()
+
+    def opened(self, chat: llm.ChatStream) -> None:
+        """LLM の応答の読み始めまで進んだ（stream の応答に使う）。"""
+        self._chat = chat
+
+    def answered(self, answer: Answer) -> None:
+        """回答が最後までできた（stream なしの応答に使う）。"""
+        self._parts = [answer.body]
+        self._thinking = [answer.thinking]
+        self._sources = answer.sources
+        self._result = "成功"
+
+    def failed(self, message: str, *, answer: str = "", thinking: str = "") -> None:
+        """失敗した。message は利用者に返す文。answer と thinking は、そこまでに受け取った分（あれば）。"""
+        self._result = "失敗"
+        self._error = message
+        if answer:
+            self._parts = [answer]
+        if thinking:
+            self._thinking = [thinking]
+
+    # ---- 応答の部品（どれにも trace_id を入れる）----
+
+    def completion(self, content: str, stats: dict) -> dict:
+        prompt_tokens = stats.get("prompt_eval_count") if isinstance(stats.get("prompt_eval_count"), int) else 0
+        completion_tokens = stats.get("eval_count") if isinstance(stats.get("eval_count"), int) else 0
+        return {
+            "id": self._completion_id,
+            "object": "chat.completion",
+            "created": self._created,
+            "model": self._pipeline.model_id,
+            "trace_id": self.trace_id,
+            "choices": [{
+                "index": 0,
+                "message": {"role": "assistant", "content": content},
+                "finish_reason": "length" if stats.get("done_reason") == "length" else "stop",
+            }],
+            "usage": {"prompt_tokens": prompt_tokens, "completion_tokens": completion_tokens,
+                      "total_tokens": prompt_tokens + completion_tokens},
+        }
 
     def _chunk(self, delta: dict, finish_reason: str | None = None) -> str:
         payload = {"id": self._completion_id, "object": "chat.completion.chunk", "created": self._created,
-                   "model": self._pipeline.model_id,
+                   "model": self._pipeline.model_id, "trace_id": self.trace_id,
                    "choices": [{"index": 0, "delta": delta, "finish_reason": finish_reason}]}
         return "data: " + json.dumps(payload, ensure_ascii=False) + "\n\n"
 
-    @staticmethod
-    def _error_event(message: str) -> str:
-        payload = {"error": {"message": message, "type": "server_error", "param": None, "code": None}}
+    def _error_event(self, message: str) -> str:
+        payload = {"error": {"message": message, "type": "server_error", "param": None, "code": None},
+                   "trace_id": self.trace_id}
         return "data: " + json.dumps(payload, ensure_ascii=False) + "\n\n"
 
     def events(self):
         """SSE の行を1つずつ作る。本文は届いた順にそのまま流し、読み終えたら出典を1回で流す。思考は流さない。"""
+        chat, retrieved = self._chat, self._retrieved
         try:
             yield self._chunk({"role": "assistant", "content": ""})
             last_sent = time.monotonic()
-            for kind, text in self._chat:
+            for kind, text in chat:
                 now = time.monotonic()
                 if kind == "content":
                     if not self._parts:
@@ -168,41 +218,90 @@ class _StreamRun:
                     yield self._chunk({"content": text})
                     last_sent = now
                 else:
-                    self._thinking_chars += len(text)
+                    self._thinking.append(text)
                     if now - last_sent >= KEEPALIVE_SECONDS:
                         yield KEEPALIVE_LINE
                         last_sent = now
             body = "".join(self._parts)
             if not body.strip():
-                self._result = "本文なし"
-                yield self._error_event(empty_answer_message(self._chat.stats))
+                message = empty_answer_message(chat.stats)
+                self.failed(message)
+                yield self._error_event(message)
             else:
-                tail, self._sources = citations.sources_tail(body, self._retrieved.hits)
+                tail, self._sources = citations.sources_tail(body, retrieved.hits)
                 if tail:
                     yield self._chunk({"content": tail})
-                yield self._chunk({}, "length" if self._chat.stats.get("done_reason") == "length" else "stop")
+                yield self._chunk({}, "length" if chat.stats.get("done_reason") == "length" else "stop")
                 self._result = "成功"
+            self.finish()   # [DONE] より前に、トレースを書く
             yield "data: [DONE]\n\n"
         except llm.LLMError as e:
             if self._finished:
                 return   # 受け手が切断して、後始末で接続を閉じたあと。伝える相手がいない
-            self._result = "失敗"
-            log.warning("生成の途中で失敗した: %s", e)
-            yield self._error_event(f"LLM の応答を最後まで受け取れませんでした: {e}")
+            message = f"LLM の応答を最後まで受け取れませんでした: {e}"
+            self.failed(message)
+            yield self._error_event(message)
+            self.finish()
             yield "data: [DONE]\n\n"
+        except Exception:
+            self.failed(INTERNAL_ERROR_MESSAGE)   # 想定していないエラー。記録してから、そのまま上げる
+            raise
         finally:
             self.finish()
 
+    # ---- 後始末 ----
+
     def finish(self) -> None:
-        """LLM との接続を閉じ、ログを1行出す。2回呼ばれても、2回目は何もしない。"""
-        if self._finished:
-            return
-        self._finished = True
-        self._chat.close()
-        _log_done(stream=True, retrieved=self._retrieved, started=self._started,
-                  generate_started=self._generate_started, first_content=self._first_content,
-                  sources=self._sources, answer_chars=len("".join(self._parts)),
-                  thinking_chars=self._thinking_chars, result=self._result)
+        """LLM との接続を閉じ、ログを1行出し、トレースを1行書く。2回呼ばれても、2回目は何もしない。"""
+        with self._lock:
+            if self._finished:
+                return
+            self._finished = True
+        if self._chat is not None:
+            self._chat.close()
+        now = time.monotonic()
+        retrieved = self._retrieved
+        answer, thinking = "".join(self._parts), "".join(self._thinking)
+        generation = None if self._generate_started is None else now - self._generate_started
+        first = (None if self._first_content is None or self._generate_started is None
+                 else self._first_content - self._generate_started)
+
+        log.log(
+            logging.WARNING if self._result == "失敗" else logging.INFO,
+            "質問応答 trace_id=%s stream=%s 結果=%s 検索=%s 出典=%d件 埋め込み=%s 検索=%s 生成=%s 本文の最初まで=%s"
+            " 合計=%.2f秒 思考=%d字 本文=%d字%s",
+            self.trace_id, "true" if self._stream else "false", self._result,
+            "-" if retrieved is None else "%d件" % len(retrieved.hits), len(self._sources),
+            _seconds(None if retrieved is None else retrieved.embed_seconds),
+            _seconds(None if retrieved is None else retrieved.search_seconds),
+            _seconds(generation), _seconds(first), now - self._started, len(thinking), len(answer),
+            "" if self._error is None else " エラー=" + self._error)
+
+        try:
+            trace.write_trace(trace.make_record(
+                trace_id=self.trace_id,
+                timestamp=self._received,
+                user=self._user,
+                question=self._question,
+                hits=[] if retrieved is None else retrieved.hits,
+                messages=[] if retrieved is None else retrieved.messages,
+                answer=answer,
+                thinking=thinking,
+                config=self._pipeline.runtime_config,
+                latency_ms={
+                    "embedding": _milliseconds(None if retrieved is None else retrieved.embed_seconds),
+                    "search": _milliseconds(None if retrieved is None else retrieved.search_seconds),
+                    "generation": _milliseconds(generation),
+                    "total": _milliseconds(now - self._started),
+                },
+                result=self._result,
+                error=self._error,
+                stream=self._stream,
+                sources=self._sources,
+            ))
+        except Exception as e:   # noqa: BLE001
+            # トレースを書けなくても、回答は返す（置き場がいっぱい、など）。原因によらず、ログに1行出して続ける
+            log.error("トレースを書けなかった trace_id=%s: %s: %s", self.trace_id, type(e).__name__, e)
 
 
 async def models(request: Request) -> JSONResponse:
@@ -214,7 +313,7 @@ async def models(request: Request) -> JSONResponse:
 
 async def chat_completions(request: Request):
     pipeline: Pipeline = request.app.state.pipeline
-    started = time.monotonic()
+    received, started = trace.now(), time.monotonic()
     try:
         try:
             body = await request.json()
@@ -232,26 +331,31 @@ async def chat_completions(request: Request):
     except BadRequest as e:
         return _error(e.status, str(e), "invalid_request_error")
 
+    # ここから先は、質問として受け付けた要求。終わり方によらず、トレースに1行残す
     user = request.headers.get(USER_ID_HEADER) or None
-    completion_id = "chatcmpl-" + uuid.uuid4().hex
-    created = int(time.time())
+    run = _Run(pipeline, received=received, started=started, user=user, question=question, stream=stream)
+    request.state.trace_id = run.trace_id
 
     try:
         retrieved = await asyncio.to_thread(pipeline.retrieve, question, user)
-        generate_started = time.monotonic()
+        run.searched(retrieved)
         if not stream:
             answer = await asyncio.to_thread(pipeline.answer, retrieved)
-            _log_done(stream=False, retrieved=retrieved, started=started, generate_started=generate_started,
-                      first_content=None, sources=answer.sources, answer_chars=answer.answer_chars,
-                      thinking_chars=answer.thinking_chars, result="成功")
-            return JSONResponse(_completion(pipeline, completion_id, created, answer.content, answer.stats))
+            run.answered(answer)
+            await asyncio.to_thread(run.finish)   # 応答を返す前に、トレースを書く
+            return JSONResponse(run.completion(answer.content, answer.stats))
         # stream でも、LLM がつながるところまでは先に済ませる（つながらなければ、HTTP のエラーで返せる）
-        chat = await asyncio.to_thread(pipeline.open_answer, retrieved)
+        run.opened(await asyncio.to_thread(pipeline.open_answer, retrieved))
     except PipelineError as e:
-        log.warning("質問応答 結果=失敗（HTTP %d）: %s", e.status, e)
-        return _error(e.status, str(e), e.kind)
+        run.failed(str(e), answer=e.answer, thinking=e.thinking)
+        await asyncio.to_thread(run.finish)
+        return _error(e.status, str(e), e.kind, run.trace_id)
+    except BaseException as e:
+        # 想定していないエラー、または処理の取り消し。記録してから、そのまま上げる
+        run.failed(INTERNAL_ERROR_MESSAGE if isinstance(e, Exception) else CANCELLED_MESSAGE)
+        run.finish()
+        raise
 
-    run = _StreamRun(pipeline, retrieved, chat, completion_id, created, started, generate_started)
     return StreamingResponse(
         run.events(),
         media_type="text/event-stream",
@@ -267,13 +371,18 @@ async def http_error(request: Request, exc: HTTPException) -> JSONResponse:
 
 
 async def server_error(request: Request, exc: Exception) -> JSONResponse:
-    return _error(500, "rag-api の中でエラーが起きました（podman logs rag-api で詳細を見てください）", "server_error")
+    # 質問として受け付けたあとのエラーなら、trace_id が控えてある
+    return _error(500, INTERNAL_ERROR_MESSAGE, "server_error", getattr(request.state, "trace_id", None))
 
 
 def create_app(config_path: Path = DEFAULT_PATH) -> Starlette:
-    """設定とプロンプトを読み、アプリケーションを作る。設定に誤りがあれば ConfigError。"""
+    """設定とプロンプトを読み、アプリケーションを作る。設定に誤りがあれば ConfigError。
+
+    トレースの置き場に書けなければ trace.TraceError（書けないまま、質問を受け付けない）。
+    """
     _setup_logging()
     pipeline = Pipeline(load_config(config_path), config_path.parent)
+    trace.check_writable()
     app = Starlette(
         routes=[
             Route("/v1/models", models, methods=["GET"]),
@@ -289,7 +398,7 @@ def create_app(config_path: Path = DEFAULT_PATH) -> Starlette:
 
 try:
     app = create_app()
-except ConfigError as e:
-    # 設定の誤りは、スタックトレースではなく1行で伝えて終わる（podman logs rag-api で読める）
+except (ConfigError, trace.TraceError) as e:
+    # 設定の誤りと、トレースの置き場の誤りは、スタックトレースではなく1行で伝えて終わる（podman logs rag-api で読める）
     print(f"エラー: {e}", file=sys.stderr)
     sys.exit(1)

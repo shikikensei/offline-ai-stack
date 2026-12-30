@@ -15,7 +15,7 @@
 set -u
 source "$(dirname "${BASH_SOURCE[0]}")/lib/env.sh"
 
-IMPLEMENTED_STEPS=(step1 step2 step3)    # all で実行するステップ。ステップを実装したら足す
+IMPLEMENTED_STEPS=(step1 step2 step3 step4)    # all で実行するステップ。ステップを実装したら足す
 WEBUI_HOST_ADDR="127.0.0.1:3000"   # compose.yaml の open-webui の公開先
 COMPOSE_PROJECT="$(awk '$1 == "name:" { print $2; exit }' compose.yaml)"
 WEAVIATE_INTERNAL_URL="http://weaviate:8080"   # 内部ネットワーク上の Weaviate
@@ -30,6 +30,10 @@ STEP3_QUESTION_JA="極超音速滑空体（HGV）と極超音速巡航ミサイ�
 # 対処は ver1.0）。文面は 2026-12-31 に人の決定で替えた（docs/progress.md の表の13）。判定は替えていない。
 STEP3_QUESTION_EN="米国防総省（DOD）が FY2025 に極超音速兵器のために要求した予算額はいくらですか。FY2023 の額と比べて説明してください。"
 STEP3_ATTEMPTS=3                   # LLM の出力に左右される検査（3-2〜3-4）を試す回数の上限（13.2）
+# 4-1〜4-6 で送る質問は、STEP3_QUESTION_JA を使い回す（stream なし・ありで1回ずつ）。
+STEP4_ATTEMPTS=3                   # 回答が返らなかったとき（LLM の出力に左右される）に送り直す回数の上限（13.2）
+# Open WebUI が利用者の ID を載せるヘッダ（v0.14.0 の既定の名前。env.py の FORWARD_USER_INFO_HEADER_USER_ID）
+WEBUI_USER_ID_HEADER="X-OpenWebUI-User-Id"
 
 ok_count=0
 ng_count=0
@@ -38,6 +42,7 @@ na_count=0
 # 検証が作る一時的なもの。終わったら（途中で止められても）片付ける。
 VERIFY_TMP=""
 STEP3_TMP=""      # ステップ3の応答の置き場（回答の本文が入る。表示はしない）
+STEP4_TMP=""      # ステップ4の応答と、トレースの表示結果の置き場（同上）
 verify_collection_used=0
 
 # 表示は1件1行。理由が複数行でも「、」でつないで1行にする。
@@ -299,6 +304,7 @@ cleanup() {
   [ "$verify_collection_used" -eq 1 ] && drop_verify_collection >/dev/null 2>&1
   [ -n "$VERIFY_TMP" ] && [ -d "$VERIFY_TMP" ] && rm -rf -- "$VERIFY_TMP"
   [ -n "$STEP3_TMP" ] && [ -d "$STEP3_TMP" ] && rm -rf -- "$STEP3_TMP"
+  [ -n "$STEP4_TMP" ] && [ -d "$STEP4_TMP" ] && rm -rf -- "$STEP4_TMP"
   return 0
 }
 trap cleanup EXIT
@@ -587,9 +593,12 @@ PY
 # ---- rag-api への問い合わせ（open-webui コンテナの python3 で実行する。標準ライブラリだけ） ----
 # 結果は JSON 1つで表示する（status、content_type、body、events、error、elapsed）。
 #   get <URL>                         GET する
-#   chat <URL> <モデル> <0|1> <質問>   OpenAI 互換の形で質問を1つ POST する（1 なら stream: true）。
-#                                     stream のときは、届いた行を、届いた時刻（送ってからの秒）つきで events に入れる
+#   chat <URL> <モデル> <0|1> <質問> [<ヘッダ名> <値>]...
+#                                     OpenAI 互換の形で質問を1つ POST する（1 なら stream: true）。
+#                                     stream のときは、届いた行を、届いた時刻（送ってからの秒）つきで events に入れる。
+#                                     ヘッダ名と値の組を続けると、そのヘッダを付けて送る
 #   env <名前>...                     コンテナの環境変数の値（無ければ null）
+#   env-set <名前>...                 コンテナの環境変数が、空でない値で設定されているか（true / false。値は出さない）
 RAGAPI_PY="$(cat <<'PY'
 import json, os, sys, time, urllib.error, urllib.request
 
@@ -609,14 +618,19 @@ def main():
     if cmd == "env":
         print(json.dumps({name: os.environ.get(name) for name in args}))
         return
+    if cmd == "env-set":
+        print(json.dumps({name: bool((os.environ.get(name) or "").strip()) for name in args}))
+        return
     stream = False
     if cmd == "get":
         req = urllib.request.Request(args[0], method="GET")
     elif cmd == "chat":
         stream = args[2] == "1"
         payload = {"model": args[1], "messages": [{"role": "user", "content": args[3]}], "stream": stream}
+        headers = {"Content-Type": "application/json"}
+        headers.update(zip(args[4::2], args[5::2]))
         req = urllib.request.Request(args[0], data=json.dumps(payload).encode("utf-8"), method="POST",
-                                     headers={"Content-Type": "application/json"})
+                                     headers=headers)
     else:
         raise RuntimeError("知らないコマンド: %s" % cmd)
     started = time.monotonic()
@@ -975,6 +989,720 @@ step3_ask() {
     reasons+=("${i} 回目：$(one_line "$out")")
   done
   ng "$id" "$title" "$(printf '%s\n' "${STEP3_ATTEMPTS} 回試して通らなかった" "${reasons[@]}")"
+}
+
+# ---- ステップ4の検査のうち、ホストの python3（標準ライブラリ）で行うもの ----
+# 成功したら補足を1行表示して終了コード0。失敗したら理由を表示して終了コード1。
+# 質問、拾ったチャンク、プロンプト、回答の中身は表示しない（ID、件数、字数、ファイル名だけ）。
+# <置き場> は、検証が送った要求と、その応答を置いたディレクトリ（STEP4_TMP）。要求は2つ（nostream、stream）。
+#   meta <置き場> <名前> <利用者の値> <送る前の時刻> <受け取った後の時刻> <0|1> <何回目> <ヘッダ名> <質問>
+#                                  送った要求の控えを書く（時刻は UNIX 時刻の秒）
+#   answered <置き場> <名前>        その要求に、回答が最後まで返っていれば終了コード0（送り直すかどうかを決める）
+#   ids <置き場>                    「名前 trace_id」を1行ずつ（得られなければ -）。最後に「missing <存在しない trace_id>」
+#   4-1 <置き場>                    応答に trace_id がある（stream なし・あり）
+#   4-2 <置き場>                    その trace_id の行が、traces/ にちょうど1行ある
+#   4-3 <置き場> <prompts.system>   その行に 5.3 の項目がそろい、登録内容・送った質問・返った回答と一致する
+#   4-4 <置き場> <ヘッダ名>         ヘッダに付けた値が user に記録されている。open-webui が、そのヘッダを送る設定になっている
+#   4-5 <置き場> <LLM名> <埋め込みモデル名> <top_k> <チャンクの size> <overlap>
+#                                  config が、config.yaml の値と一致する
+#   4-6 <置き場>                    表示のコマンドの出力に、その1件の中身がある。存在しない trace_id では失敗する
+STEP4_PY="$(cat <<'PY'
+import datetime, json, os, re, sys, uuid
+
+TRACES_DIR = "traces"   # トレースの置き場（ホスト側。compose.yaml が rag-api に渡している）
+# 指示書 5.3 の項目
+TRACE_KEYS = ["trace_id", "timestamp", "user", "question", "retrieved", "prompt", "answer", "thinking",
+              "config", "latency_ms"]
+# 指示書 13.4 の 4-3 が挙げる、retrieved の各要素の項目（スコアは score、本文は text）
+CHUNK_KEYS = ["chunk_id", "doc_id", "page_start", "page_end", "score", "text"]
+LATENCY_KEYS = ["embedding", "search", "generation", "total"]
+SOURCE_KEYS = ["number", "doc_id", "title", "page_start", "page_end"]
+TRACE_ID = re.compile(r"[0-9a-f]{32}")
+UTC_OFFSET_HOURS = 9        # timestamp の時差（日本時間。docs/progress.md の表の15）
+CLOCK_SLACK = 2.0           # timestamp を、要求の前後の時刻と比べるときの余裕（秒）
+MIN_GENERATION_MS = 100     # latency_ms の生成の下限。単位を秒で書いていれば、これより小さくなる
+ELAPSED_SLACK_MS = 200      # latency_ms の合計を、呼び出し側で測った時間と比べるときの余裕
+SOURCE_PREFIX = "出典："
+REQUESTS = (("nostream", "stream なし"), ("stream", "stream あり"))
+
+
+class Fail(Exception):
+    pass
+
+
+def is_int(v):
+    if isinstance(v, bool):
+        return False
+    return isinstance(v, int) or (isinstance(v, float) and v.is_integer())
+
+
+def is_number(v):
+    return not isinstance(v, bool) and isinstance(v, (int, float))
+
+
+def squeeze(s):
+    return re.sub(r"\s+", "", s)
+
+
+def load_json(path, what):
+    try:
+        with open(path, encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError) as e:
+        raise Fail("%sを読めなかった: %s" % (what, e))
+
+
+def load_request(tmp, name):
+    """検証が送った要求1件。戻り値は（控え, 応答の記録）。"""
+    meta_path = os.path.join(tmp, name + ".meta.json")
+    if not os.path.isfile(meta_path):
+        raise Fail("要求を送っていない")
+    meta = load_json(meta_path, "要求の控え")
+    rec_path = os.path.join(tmp, name + ".json")
+    try:
+        with open(rec_path, encoding="utf-8") as f:
+            rec = json.load(f)
+        if not isinstance(rec, dict):
+            raise ValueError("JSON のオブジェクトではない")
+    except (OSError, ValueError):
+        err = ""
+        try:
+            with open(rec_path + ".err", encoding="utf-8", errors="replace") as f:
+                err = f.read().strip()
+        except OSError:
+            pass
+        raise Fail("要求を送れなかった（open-webui コンテナの python3 を実行できなかった）: %s" % (err[:300] or "出力が無い"))
+    return meta, rec
+
+
+def read_response(meta, rec):
+    """応答から trace_id と本文を取り出す。
+
+    戻り値は dict。answer_problems は「回答が最後まで返っていない」理由、id_problems は trace_id についての問題。
+    trace_id は、読み取れたときだけ入る（16進 32 桁で、stream では全部の data: で同じ値）。
+    """
+    out = {"answer_problems": [], "id_problems": [], "trace_id": None, "content": None, "data_count": 0}
+    if rec.get("error"):
+        out["answer_problems"].append("要求が失敗した: %s" % str(rec["error"])[:200])
+        return out
+    if rec.get("status") != 200:
+        message = ""
+        try:
+            message = str(json.loads(rec.get("body") or "")["error"]["message"])
+        except Exception:
+            pass
+        out["answer_problems"].append("HTTP %s が返った%s" % (rec.get("status"), "（%s）" % message[:200] if message else ""))
+        return out
+
+    def take_id(value):
+        if not (isinstance(value, str) and TRACE_ID.fullmatch(value)):
+            out["id_problems"].append("trace_id が、16進 32 桁の文字列ではない")
+            return None
+        return value
+
+    if not meta["stream"]:
+        try:
+            body = json.loads(rec.get("body") or "")
+            if not isinstance(body, dict):
+                raise ValueError
+        except ValueError:
+            out["answer_problems"].append("応答を JSON のオブジェクトとして読めない")
+            return out
+        try:
+            content = body["choices"][0]["message"]["content"]
+        except Exception:
+            content = None
+        if isinstance(content, str) and content.strip():
+            out["content"] = content
+        else:
+            out["answer_problems"].append("応答に、回答の本文（choices[0].message.content）が無い")
+        if "trace_id" not in body:
+            out["id_problems"].append("応答の最上位に trace_id が無い")
+        else:
+            out["trace_id"] = take_id(body["trace_id"])
+        return out
+
+    datas = [e[1][5:].strip() for e in rec.get("events") or []
+             if isinstance(e, list) and len(e) == 2 and isinstance(e[1], str) and e[1].startswith("data:")]
+    if not datas:
+        out["answer_problems"].append("data: で始まる行が1つも届かなかった")
+        return out
+    if datas[-1] != "[DONE]":
+        out["answer_problems"].append("最後の data: が [DONE] ではない")
+    ids, parts, missing, unreadable, errors = [], [], 0, 0, 0
+    for payload in datas:
+        if payload == "[DONE]":
+            continue
+        out["data_count"] += 1
+        try:
+            data = json.loads(payload)
+            if not isinstance(data, dict):
+                raise ValueError
+        except ValueError:
+            unreadable += 1
+            continue
+        if "trace_id" in data:
+            ids.append(data["trace_id"])
+        else:
+            missing += 1
+        if "error" in data:
+            errors += 1
+            continue
+        try:
+            piece = (data["choices"][0].get("delta") or {}).get("content")
+        except Exception:
+            piece = None
+        if isinstance(piece, str):
+            parts.append(piece)
+    if unreadable:
+        out["answer_problems"].append("JSON として読めない data: が %d 個ある" % unreadable)
+    if errors:
+        out["answer_problems"].append("エラーを伝える data: が %d 個ある（回答が最後まで届いていない）" % errors)
+    if "".join(parts).strip():
+        out["content"] = "".join(parts)
+    else:
+        out["answer_problems"].append("本文つきの data: が1つも無い")
+    if missing:
+        out["id_problems"].append("trace_id の無い data: が %d 個ある（%d 個のうち）" % (missing, out["data_count"]))
+    if ids:
+        if any(i != ids[0] for i in ids):
+            out["id_problems"].append("data: の trace_id が、1つの値にそろっていない")
+        else:
+            out["trace_id"] = take_id(ids[0])
+    return out
+
+
+def scan_traces():
+    """traces/ の *.jsonl の全行。（ファイル名, 行番号, 行, 読めたときの dict）の並び。"""
+    if not os.path.isdir(TRACES_DIR):
+        raise Fail("%s/ が無い（トレースが1件も書かれていない）" % TRACES_DIR)
+    rows = []
+    for name in sorted(os.listdir(TRACES_DIR)):
+        if not name.endswith(".jsonl"):
+            continue
+        with open(os.path.join(TRACES_DIR, name), encoding="utf-8", errors="replace") as f:
+            for n, raw in enumerate(f, 1):
+                if not raw.strip():
+                    continue
+                try:
+                    parsed = json.loads(raw)
+                    if not isinstance(parsed, dict):
+                        parsed = None
+                except ValueError:
+                    parsed = None
+                rows.append((name, n, raw, parsed))
+    return rows
+
+
+def trace_of(tmp, name, rows):
+    """その要求のトレースの行。ちょうど1行に決まらなければ Fail（理由に、先に見るべき検査の ID を添える）。"""
+    meta, rec = load_request(tmp, name)
+    resp = read_response(meta, rec)
+    trace_id = resp["trace_id"]
+    if trace_id is None:
+        raise Fail("応答から trace_id を得られなかった（4-1）")
+    hits = [row for row in rows if trace_id in row[2]]
+    if len(hits) != 1:
+        raise Fail("trace_id %s を含む行が、%s/ に %d 行ある（4-2）" % (trace_id, TRACES_DIR, len(hits)))
+    fname, n, _, line = hits[0]
+    if line is None:
+        raise Fail("trace_id %s の行（%s の %d 行目）を、JSON のオブジェクトとして読めない（4-2）" % (trace_id, fname, n))
+    if line.get("trace_id") != trace_id:
+        raise Fail("%s の %d 行目は、trace_id の項目が応答の trace_id と違う（4-2）" % (fname, n))
+    return meta, rec, resp, line, fname, n
+
+
+def parse_timestamp(value):
+    """時差つきの ISO 8601 の時刻。読めなければ None。"""
+    if not isinstance(value, str):
+        return None
+    try:
+        ts = datetime.datetime.fromisoformat(value)
+    except ValueError:
+        return None
+    return ts if ts.utcoffset() is not None else None
+
+
+def each_request(tmp, check):
+    """2つの要求のそれぞれに check(控え, 応答の記録, 応答から読んだもの, 行, ファイル名, 行番号) を当てる。
+    check は（問題の一覧, 補足）を返す。戻り値は（問題の一覧, 補足の一覧）。"""
+    try:
+        rows = scan_traces()
+    except Fail as e:
+        return [str(e)], []
+    problems, details = [], []
+    for name, label in REQUESTS:
+        try:
+            found, detail = check(*trace_of(tmp, name, rows))
+        except Fail as e:
+            problems.append("%s：%s" % (label, e))
+            continue
+        problems += ["%s：%s" % (label, p) for p in found]
+        if detail:
+            details.append("%s：%s" % (label, detail))
+    return problems, details
+
+
+# 4-1
+def cmd_4_1(tmp):
+    problems, details, ids = [], [], []
+    for name, label in REQUESTS:
+        try:
+            meta, rec = load_request(tmp, name)
+        except Fail as e:
+            problems.append("%s：%s" % (label, e))
+            continue
+        resp = read_response(meta, rec)
+        if resp["answer_problems"]:
+            problems.append("%s：%d 回送ったが、回答が返らなかった（%s）"
+                            % (label, meta["attempt"], "、".join(resp["answer_problems"])))
+        problems += ["%s：%s" % (label, p) for p in resp["id_problems"]]
+        if resp["trace_id"]:
+            ids.append(resp["trace_id"])
+            extra = "、data: %d 個すべてに同じ値" % resp["data_count"] if meta["stream"] else ""
+            details.append("%s：%s（%d 回目で回答が返った%s）" % (label, resp["trace_id"], meta["attempt"], extra))
+    if len(ids) == 2 and ids[0] == ids[1]:
+        problems.append("2つの要求の trace_id が同じ値になっている（要求ごとに別の値でなければならない）")
+    return problems, "、".join(details)
+
+
+# 4-2
+def cmd_4_2(tmp):
+    rows = scan_traces()
+    problems, details = [], []
+    for name, label in REQUESTS:
+        try:
+            meta, rec, resp, line, fname, n = trace_of(tmp, name, rows)
+        except Fail as e:
+            problems.append("%s：%s" % (label, e))
+            continue
+        # 1要求1行：この要求だけに付けた利用者の値を持つ行も、ちょうど1行で、同じ行であること
+        same_user = [(row[0], row[1]) for row in rows if row[3] is not None and row[3].get("user") == meta["user"]]
+        if len(same_user) != 1:
+            problems.append("%s：この要求だけに付けた利用者の値を持つ行が %d 行ある（1要求につき1行でなければならない）"
+                            % (label, len(same_user)))
+        elif same_user[0] != (fname, n):
+            problems.append("%s：この要求だけに付けた利用者の値を持つ行が、trace_id の行と別の行になっている" % label)
+        # ファイル名（YYYY-MM-DD.jsonl）の日付が、その行の timestamp の日付であること
+        ts = parse_timestamp(line.get("timestamp"))
+        if ts is None:
+            problems.append("%s：timestamp を、時差つきの時刻（ISO 8601）として読めない" % label)
+        elif fname != ts.strftime("%Y-%m-%d") + ".jsonl":
+            problems.append("%s：行が %s にある（timestamp の日付は %s）" % (label, fname, ts.strftime("%Y-%m-%d")))
+        details.append("%s は %s の %d 行目" % (label, fname, n))
+    return problems, "%s（%s/ の全 %d 行から探した）" % ("、".join(details), TRACES_DIR, len(rows))
+
+
+def load_objects(path):
+    """Weaviate の登録内容。chunk_id → プロパティ。"""
+    objects = {}
+    try:
+        with open(path, encoding="utf-8") as f:
+            for raw in f:
+                raw = raw.strip()
+                if not raw:
+                    continue
+                if not raw.startswith("{"):
+                    raise Fail("登録済みのチャンクを読めなかった: %s" % raw[:300])
+                props = json.loads(raw).get("properties") or {}
+                objects[props.get("chunk_id")] = props
+    except (OSError, ValueError) as e:
+        raise Fail("登録済みのチャンクを読めなかった: %s" % e)
+    if not objects:
+        raise Fail("登録済みのチャンクが1件も無い（ingest load がまだ実行されていない）")
+    return objects
+
+
+def split_sources(text):
+    """本文と、末尾の出典の行（「出典：」で始まる行）に分ける。"""
+    lines = [line.rstrip("\r") for line in text.rstrip().split("\n")]
+    cut = len(lines)
+    while cut > 0 and lines[cut - 1].startswith(SOURCE_PREFIX):
+        cut -= 1
+    return "\n".join(lines[:cut]).strip(), lines[cut:]
+
+
+def check_chunks(retrieved, objects):
+    """retrieved の各要素を調べる。戻り値は（問題の一覧, 本文の一覧）。"""
+    problems, texts, seen = [], [], set()
+    for i, chunk in enumerate(retrieved, 1):
+        if not isinstance(chunk, dict):
+            problems.append("retrieved の %d 件目が、オブジェクトではない" % i)
+            continue
+        lack = [k for k in CHUNK_KEYS if k not in chunk]
+        if lack:
+            problems.append("retrieved の %d 件目に項目が無い: %s" % (i, ", ".join(lack)))
+            continue
+        bad = []
+        if not (isinstance(chunk["chunk_id"], str) and chunk["chunk_id"].strip()):
+            bad.append("chunk_id")
+        if not (isinstance(chunk["doc_id"], str) and chunk["doc_id"].strip()):
+            bad.append("doc_id")
+        if not (is_int(chunk["page_start"]) and is_int(chunk["page_end"])
+                and 1 <= chunk["page_start"] <= chunk["page_end"]):
+            bad.append("page_start・page_end")
+        if not is_number(chunk["score"]):
+            bad.append("score（数値ではない）")
+        if not (isinstance(chunk["text"], str) and chunk["text"].strip()):
+            bad.append("text（空）")
+        if bad:
+            problems.append("retrieved の %d 件目の値がおかしい: %s" % (i, ", ".join(bad)))
+            continue
+        if chunk["chunk_id"] in seen:
+            problems.append("retrieved に、同じ chunk_id が2回ある（%s）" % chunk["chunk_id"])
+        seen.add(chunk["chunk_id"])
+        texts.append(chunk["text"])
+        props = objects.get(chunk["chunk_id"])
+        if props is None:
+            problems.append("retrieved の %d 件目（%s）が、Weaviate の登録に無い" % (i, chunk["chunk_id"]))
+            continue
+        differ = [k for k in ("doc_id", "page_start", "page_end", "text") if props.get(k) != chunk[k]]
+        if differ:
+            problems.append("retrieved の %d 件目（%s）が、Weaviate の登録と違う: %s"
+                            % (i, chunk["chunk_id"], ", ".join(differ)))
+    return problems, texts
+
+
+def check_answer(content, line, retrieved):
+    """応答で返った本文が、answer に、sources から作った出典の行を付けたものと同じであること。"""
+    problems = []
+    answer, sources = line.get("answer"), line.get("sources")
+    if not (isinstance(answer, str) and answer.strip()):
+        return ["answer が空になっている"]
+    if split_sources(answer)[1]:
+        problems.append("answer に、出典の行が入っている（answer は回答の本文だけにする）")
+    body, source_lines = split_sources(content)
+    if answer.strip() != body:
+        problems.append("answer が、応答で返った本文（出典の行を除いたもの）と違う")
+    if not isinstance(sources, list):
+        return problems + ["sources が配列ではない"]
+    expected = []
+    for i, source in enumerate(sources, 1):
+        if not isinstance(source, dict) or any(k not in source for k in SOURCE_KEYS):
+            problems.append("sources の %d 件目に項目が無い（%s）" % (i, ", ".join(SOURCE_KEYS)))
+            continue
+        if not (is_int(source["number"]) and is_int(source["page_start"]) and is_int(source["page_end"])
+                and isinstance(source["title"], str)):
+            problems.append("sources の %d 件目の値がおかしい" % i)
+            continue
+        start, end = int(source["page_start"]), int(source["page_end"])
+        pages = "p.%d" % start if start == end else "p.%d-%d" % (start, end)
+        expected.append("%s[%d] %s %s" % (SOURCE_PREFIX, int(source["number"]), source["title"], pages))
+        # 出典は、拾ったチャンクのどれか（番号の順に並んだ retrieved の、その番号のもの）を指していること
+        number = int(source["number"])
+        chunk = retrieved[number - 1] if 1 <= number <= len(retrieved) and isinstance(retrieved[number - 1], dict) else None
+        if chunk is None:
+            problems.append("sources の %d 件目の番号（%d）に当たるチャンクが、retrieved に無い" % (i, number))
+        elif any(chunk.get(k) != source[k] for k in ("doc_id", "page_start", "page_end")):
+            problems.append("sources の %d 件目が、retrieved の %d 件目と違う文書・ページを指している" % (i, number))
+    if len(expected) == len(sources) and expected != source_lines:
+        problems.append("応答の末尾の出典の行（%d 行）が、sources（%d 件）から作ったものと違う"
+                        % (len(source_lines), len(sources)))
+    return problems
+
+
+# 4-3
+def cmd_4_3(tmp, prompt_path):
+    objects = load_objects(os.path.join(tmp, "objects.jsonl"))
+    if not prompt_path:
+        raise Fail("config.yaml から prompts.system を読めなかった")
+    try:
+        with open(prompt_path, encoding="utf-8") as f:
+            system_text = f.read().strip()
+    except OSError as e:
+        raise Fail("prompts.system が指すファイルを読めなかった: %s" % e)
+
+    def check(meta, rec, resp, line, fname, n):
+        problems = []
+        missing = [k for k in TRACE_KEYS if k not in line]
+        if missing:
+            problems.append("5.3 の項目が無い: %s" % ", ".join(missing))
+        if line.get("question") != meta["question"]:
+            problems.append("question が、送った質問と違う")
+
+        ts = parse_timestamp(line.get("timestamp"))
+        if ts is None:
+            problems.append("timestamp を、時差つきの時刻（ISO 8601）として読めない")
+        else:
+            if ts.utcoffset() != datetime.timedelta(hours=UTC_OFFSET_HOURS):
+                problems.append("timestamp の時差が +%02d:00 ではない（%s）" % (UTC_OFFSET_HOURS, ts.strftime("%z")))
+            if not meta["before"] - CLOCK_SLACK <= ts.timestamp() <= meta["after"] + CLOCK_SLACK:
+                problems.append("timestamp が、要求を送ってから応答を受け取るまでの間に無い（送る前から %.1f 秒）"
+                                % (ts.timestamp() - meta["before"]))
+
+        retrieved = line.get("retrieved")
+        if not isinstance(retrieved, list) or not retrieved:
+            problems.append("retrieved が、1件以上の配列になっていない")
+            retrieved = []
+        found, texts = check_chunks(retrieved, objects)
+        problems += found
+
+        prompt, system, user = line.get("prompt"), None, None
+        for message in prompt if isinstance(prompt, list) else []:
+            if isinstance(message, dict) and isinstance(message.get("content"), str):
+                if message.get("role") == "system" and system is None:
+                    system = message["content"]
+                elif message.get("role") == "user":
+                    user = message["content"]
+        if system is None or user is None:
+            problems.append("prompt が、system と user のメッセージ（role と content）の配列になっていない")
+        else:
+            if system.strip() != system_text:
+                problems.append("prompt の system が、%s の内容と違う" % prompt_path)
+            if meta["question"] not in user:
+                problems.append("prompt の user に、質問が入っていない")
+            lacking = sum(1 for text in texts if text.strip() not in user)
+            if lacking:
+                problems.append("prompt の user に、拾ったチャンクの本文が入っていない（%d 件）" % lacking)
+
+        if resp["content"] is None:
+            problems.append("応答に回答の本文が無く、answer と照らせない（4-1）")
+        else:
+            problems += check_answer(resp["content"], line, retrieved)
+
+        thinking = line.get("thinking")
+        if not isinstance(thinking, str):
+            problems.append("thinking が文字列ではない（思考が無いときは、空の文字列にする）")
+        elif thinking.strip() and isinstance(line.get("answer"), str) and thinking.strip() in line["answer"]:
+            problems.append("thinking の中身が、answer に混ざっている")
+
+        latency = line.get("latency_ms")
+        if not isinstance(latency, dict) or any(not is_number(latency.get(k)) or latency[k] < 0 for k in LATENCY_KEYS):
+            problems.append("latency_ms に、0 以上の数値の項目（%s）がそろっていない" % ", ".join(LATENCY_KEYS))
+        else:
+            if latency["generation"] < MIN_GENERATION_MS:
+                problems.append("latency_ms の generation が %s（ミリ秒で書く。%d 未満にはならないはず）"
+                                % (latency["generation"], MIN_GENERATION_MS))
+            if latency["total"] < latency["generation"]:
+                problems.append("latency_ms の total が、generation より小さい")
+            elapsed_ms = float(rec.get("elapsed") or 0) * 1000
+            if latency["total"] > elapsed_ms + ELAPSED_SLACK_MS:
+                problems.append("latency_ms の total（%s）が、呼び出し側で測った時間（%.0f ミリ秒）より長い"
+                                % (latency["total"], elapsed_ms))
+
+        if line.get("stream") is not meta["stream"]:
+            problems.append("stream が、要求の値（%s）と違う" % ("true" if meta["stream"] else "false"))
+        if line.get("result") != "成功":
+            problems.append("result が「成功」ではない（%s）" % str(line.get("result"))[:20])
+
+        detail = "チャンク %d 件、プロンプト %d 字、回答 %d 字、思考 %d 字、出典 %d 件" % (
+            len(retrieved), len(system or "") + len(user or ""),
+            len(line["answer"]) if isinstance(line.get("answer"), str) else 0,
+            len(thinking) if isinstance(thinking, str) else 0,
+            len(line["sources"]) if isinstance(line.get("sources"), list) else 0)
+        return problems, detail
+
+    problems, details = each_request(tmp, check)
+    return problems, "5.3 の %d 項目がそろっている。%s" % (len(TRACE_KEYS), "、".join(details))
+
+
+# 4-4
+def cmd_4_4(tmp, header):
+    problems = []
+    # open-webui が、このヘッダに利用者の ID を載せて送る設定になっていること（Open WebUI v0.14.0 の env.py、
+    # utils/headers.py の読み方に合わせる）。値を読むのは2つだけで、鍵（JWT_SECRET）は設定の有無だけを見る。
+    env = load_json(os.path.join(tmp, "webui-env.json"), "open-webui コンテナの環境変数")
+    env_set = load_json(os.path.join(tmp, "webui-env-set.json"), "open-webui コンテナの環境変数")
+    if not isinstance(env, dict) or not isinstance(env_set, dict):
+        raise Fail("open-webui コンテナの環境変数を読めなかった")
+    enabled = env.get("ENABLE_FORWARD_USER_INFO_HEADERS")
+    if (enabled if isinstance(enabled, str) else "False").lower() != "true":
+        problems.append("open-webui の ENABLE_FORWARD_USER_INFO_HEADERS が true になっていない（利用者のヘッダが送られない）")
+    renamed = env.get("FORWARD_USER_INFO_HEADER_USER_ID")
+    if isinstance(renamed, str) and renamed.lower() != header.lower():
+        problems.append("open-webui が利用者の ID を載せるヘッダの名前が、%s から変えられている"
+                        "（FORWARD_USER_INFO_HEADER_USER_ID）" % header)
+    if env_set.get("FORWARD_USER_INFO_HEADER_JWT_SECRET"):
+        problems.append("open-webui が、利用者の情報を JWT にまとめて送る設定になっている"
+                        "（FORWARD_USER_INFO_HEADER_JWT_SECRET。%s は送られない）" % header)
+
+    users = []
+
+    def check(meta, rec, resp, line, fname, n):
+        found = []
+        if meta.get("header") != header:
+            found.append("検証が、ヘッダ %s を付けずに送っている" % header)
+        if line.get("user") != meta["user"]:
+            found.append("user が、ヘッダ %s に付けた値と違う" % header)
+        else:
+            users.append(line["user"])
+        return found, ""
+
+    found, _ = each_request(tmp, check)
+    problems += found
+    if len(users) == 2 and users[0] == users[1]:
+        problems.append("2つの要求に、同じ利用者の値を付けている（検証の誤り）")
+    return problems, ("ヘッダ %s に付けた値が user に記録されている（2つの要求で別の値）。open-webui は、"
+                      "ENABLE_FORWARD_USER_INFO_HEADERS が有効で、ヘッダ名の変更と JWT 化は無い" % header)
+
+
+# 4-5
+def cmd_4_5(tmp, llm, emb, top_k, size, overlap):
+    names = {"llm.model": llm, "embedding.model": emb}
+    numbers = {"retrieval.top_k": top_k, "chunk.size": size, "chunk.overlap": overlap}
+    unreadable = [k for k, v in names.items() if not v] + [k for k, v in numbers.items() if not re.fullmatch(r"\d+", v)]
+    if unreadable:
+        raise Fail("config.yaml から値を読めなかった: %s" % ", ".join(unreadable))
+    numbers = {k: int(v) for k, v in numbers.items()}
+    registered = len(load_objects(os.path.join(tmp, "objects.jsonl")))
+
+    def check(meta, rec, resp, line, fname, n):
+        config = line.get("config")
+        if not isinstance(config, dict):
+            return ["config がオブジェクトではない"], ""
+        found = []
+
+        def value(path):
+            section, key = path.split(".")
+            block = config.get(section)
+            return block.get(key) if isinstance(block, dict) else None
+
+        for path, expected in names.items():
+            if value(path) != expected:
+                found.append("config の %s が、config.yaml の値（%s）と違う" % (path, expected))
+        for path, expected in numbers.items():
+            if not (is_int(value(path)) and value(path) == expected):
+                found.append("config の %s が、config.yaml の値（%d）と違う" % (path, expected))
+        # 拾った件数が top_k どおりであること（登録が top_k 件以上あるとき）。top_k が実際に使われたことの裏づけ
+        retrieved = line.get("retrieved")
+        count = len(retrieved) if isinstance(retrieved, list) else 0
+        if registered >= numbers["retrieval.top_k"] and count != numbers["retrieval.top_k"]:
+            found.append("retrieved が %d 件で、top_k（%d）と違う" % (count, numbers["retrieval.top_k"]))
+        return found, ""
+
+    problems, _ = each_request(tmp, check)
+    return problems, "LLM %s、埋め込み %s、top_k %d（拾ったチャンクも同じ件数）、チャンク %d／重なり %d。config.yaml と一致" % (
+        llm, emb, numbers["retrieval.top_k"], numbers["chunk.size"], numbers["chunk.overlap"])
+
+
+def read_show(tmp, name):
+    """表示のコマンドの結果。戻り値は（終了コード, 標準出力, 標準エラー）。"""
+    base = os.path.join(tmp, "show-" + name)
+    try:
+        with open(base + ".code", encoding="utf-8") as f:
+            code = int(f.read().strip())
+        with open(base + ".txt", encoding="utf-8", errors="replace") as f:
+            out = f.read()
+        with open(base + ".err", encoding="utf-8", errors="replace") as f:
+            err = f.read()
+    except (OSError, ValueError):
+        raise Fail("表示のコマンドを実行していない")
+    return code, out, err
+
+
+# 4-6
+def cmd_4_6(tmp):
+    answers, sizes = [], []
+
+    def check(meta, rec, resp, line, fname, n):
+        code, out, err = read_show(tmp, meta["name"])
+        if code != 0:
+            return ["表示のコマンドが終了コード %d で終わった: %s" % (code, " ".join(err.split())[:200] or "出力が無い")], ""
+        flat = squeeze(out)
+
+        def shown(text):
+            return isinstance(text, str) and bool(squeeze(text)) and squeeze(text) in flat
+
+        lack = []
+        if resp["trace_id"] not in out:
+            lack.append("trace_id")
+        if not shown(meta["question"]):
+            lack.append("質問")
+        retrieved = line.get("retrieved") if isinstance(line.get("retrieved"), list) else []
+        chunks = [c for c in retrieved if isinstance(c, dict)]
+        if not chunks:
+            lack.append("拾ったチャンク（行に1件も無い）")
+        no_id = sum(1 for c in chunks if not (isinstance(c.get("chunk_id"), str) and c["chunk_id"] in out))
+        no_text = sum(1 for c in chunks if not shown(c.get("text")))
+        if no_id:
+            lack.append("拾ったチャンクの chunk_id（%d 件）" % no_id)
+        if no_text:
+            lack.append("拾ったチャンクの本文（%d 件）" % no_text)
+        prompt = line.get("prompt") if isinstance(line.get("prompt"), list) else []
+        contents = [m.get("content") for m in prompt if isinstance(m, dict)]
+        if not contents or not all(shown(c) for c in contents):
+            lack.append("プロンプト")
+        if not shown(line.get("answer")):
+            lack.append("回答")
+        else:
+            answers.append(squeeze(line["answer"]))
+        sizes.append("%d 行" % len(out.splitlines()))
+        if lack:
+            return ["表示のコマンドの出力に無い: %s" % "、".join(lack)], ""
+        return [], ""
+
+    problems, _ = each_request(tmp, check)
+    # 存在しない trace_id を渡したときは、失敗で終わり、回答を表示しないこと
+    try:
+        code, out, err = read_show(tmp, "missing")
+        if code == 0:
+            problems.append("存在しない trace_id を渡しても、終了コード0で終わる")
+        if any(a in squeeze(out) for a in answers):
+            problems.append("存在しない trace_id を渡したのに、回答が表示された")
+        missing_detail = "存在しない trace_id では終了コード %d" % code
+    except Fail as e:
+        problems.append("存在しない trace_id：%s" % e)
+        missing_detail = ""
+    return problems, "2件とも、trace_id・質問・拾ったチャンク・プロンプト・回答が表示された（%s）。%s" % (
+        "、".join(sizes), missing_detail)
+
+
+def main():
+    cmd, args = sys.argv[1], sys.argv[2:]
+    try:
+        if cmd == "meta":
+            tmp, name, user, before, after, stream, attempt, header = args[:8]
+            with open(os.path.join(tmp, name + ".meta.json"), "w", encoding="utf-8") as f:
+                json.dump({"name": name, "user": user, "before": float(before), "after": float(after),
+                           "stream": stream == "1", "attempt": int(attempt), "header": header,
+                           "question": args[8]}, f, ensure_ascii=False)
+            return 0
+        if cmd == "answered":
+            meta, rec = load_request(args[0], args[1])
+            return 1 if read_response(meta, rec)["answer_problems"] else 0
+        if cmd == "ids":
+            known = []
+            for name, _ in REQUESTS:
+                try:
+                    trace_id = read_response(*load_request(args[0], name))["trace_id"]
+                except Fail:
+                    trace_id = None
+                known.append(trace_id)
+                print(name, trace_id or "-")
+            missing = uuid.uuid4().hex
+            while missing in known:
+                missing = uuid.uuid4().hex
+            print("missing", missing)
+            return 0
+        table = {"4-1": cmd_4_1, "4-2": cmd_4_2, "4-3": cmd_4_3, "4-4": cmd_4_4, "4-5": cmd_4_5, "4-6": cmd_4_6}
+        problems, detail = table[cmd](*args)
+    except Fail as e:
+        print(e)
+        return 1
+    except Exception as e:
+        print("検査を実行できなかった: %s: %s" % (type(e).__name__, e))
+        return 1
+    if problems:
+        print("\n".join(dict.fromkeys(problems)))
+        return 1
+    print(detail)
+    return 0
+
+
+sys.exit(main())
+PY
+)"
+
+# ステップ4の検査を1件実行して、○× を表示する。
+#   $1 ID  $2 確かめたこと  $3 以降は STEP4_PY に渡す引数（置き場のあと）
+step4_check() {
+  local id="$1" title="$2" out
+  shift 2
+  if out="$(python3 -c "$STEP4_PY" "$id" "$STEP4_TMP" "$@" 2>&1)"; then
+    ok "$id" "${title}（$(one_line "$out")）"
+  else
+    ng "$id" "$title" "$out"
+  fi
 }
 
 always() {
@@ -1460,6 +2188,105 @@ step3() {
     ok 3-6 "${title}（$(one_line "$out")）"
   else
     ng 3-6 "$title" "$out"
+  fi
+}
+
+step4() {
+  local state name stream i rec user before after tid model_id="" not_ready="" run_id title
+  local t1 t2 t3 t4 t5 t6
+
+  echo "== ステップ4：トレース（完了条件3） =="
+
+  STEP4_TMP="$(mktemp -d)"
+
+  t1="回答の応答に trace_id が含まれる（stream なし・あり）"
+  t2="その trace_id の行が、traces/ にちょうど1行ある"
+  t3="その行に 5.3 の項目がそろい、retrieved の各要素に chunk_id・doc_id・ページ・スコア・本文がある（登録内容、送った質問、返った回答と一致する）"
+  t4="Open WebUI が転送する利用者のヘッダを付けて送ると、その値が user に記録される"
+  t5="config に、その回答で使った LLM名・埋め込みモデル名・top-k・チャンク設定が入っている"
+  t6="trace_id を渡すと、その1件（拾ったチャンク、プロンプト、回答）を表示するコマンドがある"
+
+  # 前提：rag-api が起動していて、モデルの id が分かること（確かめるのは 3-1。ここでは、送れるかどうかだけを見る）
+  state="$(podman ps -a --filter "label=io.podman.compose.project=${COMPOSE_PROJECT}" \
+    --format '{{index .Labels "io.podman.compose.service"}} {{.State}}' 2>/dev/null \
+    | awk '$1 == "rag-api" { print $2; exit }')"
+  if [ "$state" != "running" ]; then
+    not_ready="rag-api のコンテナが起動していない（状態：${state:-コンテナが無い}）"
+  else
+    wait_for 60 ragapi_ready
+    ragapi_q "${STEP4_TMP}/models.json" get "${RAG_API_INTERNAL_URL}/v1/models"
+    model_id="$(python3 -c "$STEP3_PY" model-id "${STEP4_TMP}/models.json" 2>/dev/null)" || model_id=""
+    [ -z "$model_id" ] && not_ready="GET /v1/models からモデルの id を得られなかった"
+  fi
+  if [ -n "$not_ready" ]; then
+    # 質問を送れないので、6件とも確かめられない。飛ばさずに × にする
+    ng 4-1 "$t1" "$not_ready"
+    ng 4-2 "$t2" "$not_ready"
+    ng 4-3 "$t3" "$not_ready"
+    ng 4-4 "$t4" "$not_ready"
+    ng 4-5 "$t5" "$not_ready"
+    ng 4-6 "$t6" "$not_ready"
+    return
+  fi
+
+  # 質問を、stream なし・ありで1回ずつ送る。要求ごとに、その要求だけの利用者の値をヘッダに付ける
+  # （トレースの行を、trace_id とは別の手がかりでも1行に決められる。4-2、4-4）。
+  # 回答が返らなかったとき（LLM が本文を返さなかった、など）は、利用者の値を変えて送り直す。
+  # トレースは消さない。ここで送った質問も、記録として残る（13.2）。
+  run_id="verify-step4-$(date +%s)-$$"
+  for name in nostream stream; do
+    stream=0
+    [ "$name" = "stream" ] && stream=1
+    rec="${STEP4_TMP}/${name}.json"
+    for i in $(seq 1 "$STEP4_ATTEMPTS"); do
+      user="${run_id}-${name}-${i}"
+      before="$(date +%s.%N)"
+      ragapi_q "$rec" chat "${RAG_API_INTERNAL_URL}/v1/chat/completions" "$model_id" "$stream" "$STEP3_QUESTION_JA" \
+        "$WEBUI_USER_ID_HEADER" "$user"
+      after="$(date +%s.%N)"
+      python3 -c "$STEP4_PY" meta "$STEP4_TMP" "$name" "$user" "$before" "$after" "$stream" "$i" \
+        "$WEBUI_USER_ID_HEADER" "$STEP3_QUESTION_JA"
+      python3 -c "$STEP4_PY" answered "$STEP4_TMP" "$name" >/dev/null 2>&1 && break
+    done
+  done
+
+  # 照らす相手：Weaviate の登録内容（4-3、4-5）と、open-webui の設定（4-4）
+  weaviate_q objects "$COLLECTION" >"${STEP4_TMP}/objects.jsonl"
+  ragapi_q "${STEP4_TMP}/webui-env.json" env ENABLE_FORWARD_USER_INFO_HEADERS FORWARD_USER_INFO_HEADER_USER_ID
+  ragapi_q "${STEP4_TMP}/webui-env-set.json" env-set FORWARD_USER_INFO_HEADER_JWT_SECRET
+
+  # 4-1 回答の応答に trace_id が含まれる（stream の true / false 両方）
+  #     stream なしは JSON の最上位、stream ありは data: の JSON のすべてに、同じ値があること。
+  step4_check 4-1 "$t1"
+
+  # 4-2 その trace_id の行が、traces/ にちょうど1行ある
+  #     ホストの traces/*.jsonl を全部読む。行ができるのを待つことはしない（応答が終わった時点で、行があること）。
+  step4_check 4-2 "$t2"
+
+  # 4-3 その行に 5.3 の項目がそろっている。retrieved の各要素に chunk_id、doc_id、page_start、page_end、スコア、本文がある
+  #     項目があるだけでなく、中身が、Weaviate の登録内容、送った質問、プロンプトのファイル、返った回答と合っていること。
+  step4_check 4-3 "$t3" "$(cfg_get prompts system)"
+
+  # 4-4 Open WebUI が転送する利用者のヘッダを付けて送ると、その値が user に記録される
+  #     open-webui が、そのヘッダを実際に送る設定になっていることも、コンテナの環境変数で確かめる。
+  step4_check 4-4 "$t4" "$WEBUI_USER_ID_HEADER"
+
+  # 4-5 config に、その回答で実際に使った LLM名、埋め込みモデル名、top-k、チャンク設定が入っている
+  step4_check 4-5 "$t5" "$(cfg_get llm model)" "$(cfg_get embedding model)" "$(cfg_get retrieval top_k)" \
+    "$(cfg_get chunk size)" "$(cfg_get chunk overlap)"
+
+  # 4-6 trace_id を渡すと、その1件（拾ったチャンク、プロンプト、回答）を表示するコマンドがある
+  #     出力は置き場に取り、表示しない。存在しない trace_id を渡したときに、失敗で終わることも確かめる。
+  if [ ! -x scripts/trace.sh ]; then
+    ng 4-6 "$t6" "scripts/trace.sh が無い（または、実行できない）"
+  else
+    while read -r name tid; do
+      [ -z "$name" ] && continue
+      [ "$tid" = "-" ] && continue
+      scripts/trace.sh show "$tid" >"${STEP4_TMP}/show-${name}.txt" 2>"${STEP4_TMP}/show-${name}.err" </dev/null
+      echo "$?" >"${STEP4_TMP}/show-${name}.code"
+    done < <(python3 -c "$STEP4_PY" ids "$STEP4_TMP" 2>/dev/null)
+    step4_check 4-6 "$t6"
   fi
 }
 

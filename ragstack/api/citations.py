@@ -49,9 +49,14 @@ def source_lines(hits: list, numbers: list[int]) -> list[str]:
     return lines
 
 
-def sources_tail(answer: str, hits: list) -> tuple[str, int]:
-    """回答の本文の後ろに付け足す文字列と、出典の件数を返す。出典が無ければ（"", 0）。"""
-    lines = source_lines(hits, cited_numbers(answer, len(hits)))
+def sources_tail(answer: str, hits: list) -> tuple[str, list]:
+    """回答の本文の後ろに付け足す文字列と、出典にしたチャンク（hits の要素。番号の順）を返す。
+
+    出典が無ければ（"", []）。出典にしたチャンクは、トレースに残すために返す（指示書5.3）。
+    """
+    numbers = cited_numbers(answer, len(hits))
+    lines = source_lines(hits, numbers)
     if not lines:
-        return "", 0
-    return "\n\n" + "\n".join(lines), len(lines)
+        return "", []
+    by_number = {hit.number: hit for hit in hits}
+    return "\n\n" + "\n".join(lines), [by_number[number] for number in numbers]
