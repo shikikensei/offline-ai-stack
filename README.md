@@ -49,6 +49,7 @@ scripts/verify.sh step1
 - 画面は `http://localhost:3000`（Open WebUI）。このPCからだけ開ける。
 - 止めるときは `podman compose down`。データ（`./data`、`./models`）は残る。
 - `rag-api` のイメージが無いまま `podman compose up -d` を実行すると、その場でビルド（外部への通信）が始まる。先に手順3を済ませる。
+- 動いている状態で `rag-api` のイメージを作り直したときは、`podman compose up -d --force-recreate rag-api` で、`rag-api` のコンテナだけを作り直す。イメージのタグが同じなので、`podman compose up -d` だけでは、動いているコンテナが古いイメージのまま残る。ほかのサービスは動いたままでよい。
 - `podman compose` は、`PODMAN_COMPOSE_PROVIDER` が設定されていないと docker-compose を呼ぶことがある。`~/.bashrc` が読まれない環境（他のスクリプト、cron など）からは `scripts/up.sh` を使う。
 - サービス同士は内部専用ネットワークでつながっており、コンテナから外部へは出られない。
 
@@ -123,9 +124,10 @@ print(json.load(urllib.request.urlopen(req, timeout=300))["choices"][0]["message
 自作イメージ（`rag-api`、`ingest`）の Python パッケージは、`images/<名前>/requirements.in` に直接使うものを書き、`scripts/lock.sh` でロックファイル（`requirements.lock`。ハッシュつき）を作る。
 
 - 版は、**公開から2週間以上たったもののうち、一番新しいもの**にする（出たばかりの版は、不具合や差し替えが見つかる前なので避ける）。`scripts/lock.sh` が、実行した時点の14日前を基準にして選ぶ。
-- 例外（2週間たっていない版を使うもの）は、`scripts/lock.sh` の `EXCEPTIONS` に、理由と期限を添えて1行ずつ書く。いまは、勧告の修正版を使うための3行がある。
-- `scripts/lock.sh` は、実行のたびに全イメージを解決し直す。日がたってから実行すると、どのイメージのロックも変わりうる。実行したら、`git diff` で変わった版を確かめ、イメージを作り直して `scripts/verify.sh all` を通す。
-- ロックのあとは、全パッケージのライセンスと、公開されている勧告（PyPI、OSV、GitHub の全体データベース、各リポジトリの勧告）を調べて、`docs/progress.md` に記録する。
+- 例外は、勧告（脆弱性の報告）の修正版。公開から2週間たっていなくても使う。`scripts/lock.sh` の `EXCEPTIONS` に、勧告の番号と期限を添えて1行ずつ書き、`docs/progress.md` にも記録する。いまは3行ある（starlette、authlib、anyio）。期限を過ぎた行は、実行時に知らせて使わないので、消す。
+- `scripts/lock.sh` は、実行のたびに全イメージを解決し直す。日がたってから実行すると、どのイメージのロックも変わりうる。実行したら、`git diff` で変わった版を確かめ、2つのイメージを作り直し（`podman compose build rag-api` と `podman compose --profile batch build ingest`）、`podman compose up -d --force-recreate rag-api` で `rag-api` のコンテナを作り直してから、`scripts/verify.sh all` を通す。
+- 全パッケージのライセンスと、公開されている勧告（PyPI、OSV、GitHub の全体データベース、各リポジトリの勧告）を調べて、`docs/progress.md` に記録する。勧告を調べるのは、ロックのときと、各ステップの合格を報告する前。ロックした版に当たる勧告が見つかったら、止まって報告する。
+- 決まりの本文は `docs/loop.md` の8章。
 
 ## ロードマップ
 

@@ -5,5 +5,5 @@
 
 pypdfium2==5.15.2        # PDF からのテキスト抽出
 weaviate-client==4.25.1  # Weaviate への登録（サーバ 1.41.x の対応版は 4.25.x）
-PyYAML==6.0.4            # config.yaml と manifest の読み込み
+PyYAML==6.0.5            # config.yaml と manifest の読み込み
 httpx                    # Ollama の API の呼び出し（版の範囲は weaviate-client の指定に従う）
