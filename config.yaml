@@ -2,7 +2,7 @@
 
 llm:
   model: gemma4:12b         # タグを省いた gemma4 は小型の E4B になるので、サイズを必ず書く
-  context_length: 16384     # 仮。実機のVRAMで決める。compose.yaml の OLLAMA_CONTEXT_LENGTH と同じ値にする
+  context_length: 16384     # 仮。実機のVRAMで決める。rag-api は LLM を呼ぶたびにこの値を渡す。compose.yaml の OLLAMA_CONTEXT_LENGTH も同じ値にする（違うと、呼び出し元が替わるたびにモデルの読み込み直しが起きる）
 embedding:
   model: bge-m3             # 仮
 ollama:
@@ -15,6 +15,9 @@ chunk:
   overlap: 100
 prompts:
   system: prompts/system.ja.md   # 日本語。回答言語、出典の付け方、「分からない」と答える条件を書く
+  user: prompts/user.ja.md       # 資料と質問を並べる枠（{{資料}} と {{質問}} が置き換わる）
+api:
+  model_id: local-rag            # Open WebUI のモデル一覧に出る名前（rag-api が GET /v1/models で返す id）
 projects:                   # 検索先の解決に使う台帳
   - id: common
     weaviate_url: http://weaviate:8080

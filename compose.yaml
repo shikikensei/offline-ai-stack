@@ -63,14 +63,43 @@ services:
       # 接続先は rag-api の OpenAI互換APIだけにする。Ollama への直接接続は無効
       ENABLE_OLLAMA_API: "false"
       ENABLE_OPENAI_API: "true"
-      OPENAI_API_BASE_URL: http://rag-api:8000/v1   # rag-api はステップ3で追加する。ポートは仮
-      OPENAI_API_KEY: unused                        # 仮の値。鍵の扱いはステップ3（rag-api の実装）で決める
+      OPENAI_API_BASE_URL: http://rag-api:8000/v1   # 下の rag-api サービス。ポートは images/rag-api/Containerfile と合わせる
+      OPENAI_API_KEY: unused                        # 意味を持たない値。rag-api は鍵を検査しない（内部ネットワークの中だけで呼ばれる）
       # 利用者IDを rag-api へ転送する（トレースに残すため）
       ENABLE_FORWARD_USER_INFO_HEADERS: "true"
+      # 回答のたびに裏で LLM を呼ぶ補助機能（題名、タグ、続きの質問の候補、検索語の生成、入力の補完）を止める。
+      # 止めないと、1つの質問につき rag-api が何度も呼ばれ、そのたびに検索と生成が走る。
+      # チャットの題名は、最初の質問文になる。
+      ENABLE_TITLE_GENERATION: "false"
+      ENABLE_TAGS_GENERATION: "false"
+      ENABLE_FOLLOW_UP_GENERATION: "false"
+      ENABLE_SEARCH_QUERY_GENERATION: "false"
+      ENABLE_RETRIEVAL_QUERY_GENERATION: "false"
+      ENABLE_AUTOCOMPLETE_GENERATION: "false"
+      # 画面を開いてよい URL（; 区切り）。ここに無い名前（例：PC の IP アドレス）で開くと、チャットがつながらない
+      CORS_ALLOW_ORIGIN: "http://localhost:3000;http://127.0.0.1:3000"
       # 内蔵RAGは使わない。内蔵の埋め込みモデルを取りに行かせないため、担当を Ollama に向けておく
       RAG_EMBEDDING_ENGINE: ollama
     volumes:
       - ./data/open-webui:/app/backend/data
+    networks:
+      - rag-internal
+
+  rag-api:
+    # 自作。質問応答の API（OpenAI 互換）。検索先の解決、検索、プロンプトの組立、LLM の呼び出し、出典の付与を担う。
+    # ホストにはポートを公開しない（open-webui が内部ネットワークの中で呼ぶ）。
+    #   ビルド（開発機だけ。外部への通信が要る）: podman compose build rag-api
+    #   イメージが無いまま podman compose up -d を実行すると、ビルド（外部への通信）が始まる。
+    #   持ち込み先では、先にバンドルからイメージを読み込む。
+    # config.yaml か prompts/ を変えたら、podman restart rag-api で読み直す（起動時に1回だけ読む）。
+    build:
+      context: .
+      dockerfile: images/rag-api/Containerfile
+    image: localhost/offline-ai-stack/rag-api:ver0
+    container_name: rag-api
+    volumes:
+      - ./config.yaml:/app/config.yaml:ro
+      - ./prompts:/app/prompts:ro
     networks:
       - rag-internal
 

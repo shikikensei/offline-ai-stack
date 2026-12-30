@@ -1,11 +1,13 @@
 """検索先・登録先の解決（指示書2章-4）。
 
-「プロジェクト → Weaviate の接続先」を引くのは、このファイルの resolve_target だけにする。
+「ユーザー → 所属プロジェクト → 接続先」を引くのは、このファイルだけにする。
 config.yaml の接続先（projects の weaviate_url と weaviate_grpc_port）を読むコードは、ここ以外に置かない
 （scripts/verify.sh の 2-10 が確かめる）。
 
-- ステップ3で「ユーザー → 所属プロジェクト」をここに足す。
-- ver1.1 でプロジェクトごとに別のインスタンスへ分けるときも、変えるのは config.yaml の値だけにする。
+- resolve_target：プロジェクト → 接続先。取り込み（ingest）が登録先を引くのに使う。
+- resolve_search_targets：ユーザー → 所属プロジェクト → 接続先。質問応答（rag-api）が検索先を引くのに使う。
+- ver1.1 でプロジェクトごとに別のインスタンスへ分けるときも、変えるのは config.yaml の値と、
+  resolve_search_targets の中（利用者の所属の引き方、複数インスタンスの扱い）だけにする。
 """
 
 import re
@@ -98,3 +100,30 @@ def resolve_target(config: dict, project_id: str, collection: str | None = None)
         grpc_secure=secure,
         collection=validate_collection_name(collection if collection is not None else DEFAULT_COLLECTION),
     )
+
+
+def resolve_search_targets(config: dict, user: str | None) -> list[Target]:
+    """利用者から、検索してよい場所（プロジェクトごとの Target）を引く。
+
+    ver0 は権限制御をしない（指示書3章）。どの利用者でも、台帳（config.yaml の projects）の全プロジェクトを返す。
+    user は、Open WebUI が転送してくる利用者のID（無ければ None）。ver1.1 で所属プロジェクトを引くために
+    受け取っているが、ver0 では結果に影響しない。
+
+    ver0 の DB は1インスタンス（指示書の「仮置きした判断」の2）。台帳の接続先が2つ以上のインスタンスに
+    分かれていたら、複数インスタンスの検索は作っていないので ConfigError にする。
+    """
+    projects = config.get("projects")
+    if not isinstance(projects, list) or not projects:
+        raise ConfigError("config.yaml に projects（接続先の台帳）が無い")
+    project_ids = []
+    for entry in projects:
+        project_id = entry.get("id") if isinstance(entry, dict) else None
+        if not isinstance(project_id, str) or not project_id.strip():
+            raise ConfigError("config.yaml の projects に、id の無い項目がある")
+        project_ids.append(project_id)
+    targets = [resolve_target(config, project_id) for project_id in project_ids]
+    if len({(target.instance, target.collection) for target in targets}) > 1:
+        raise ConfigError(
+            "config.yaml の projects の接続先が、2つ以上のインスタンスに分かれている"
+            "（ver0 が検索できるのは1インスタンスだけ。プロジェクト別のインスタンスは ver1.1）")
+    return targets

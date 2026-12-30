@@ -1,0 +1,10 @@
+# rag-api イメージの依存（コードが直接 import するものだけを書く）。
+# 間接依存を含む全パッケージの版とハッシュは requirements.lock に固定する。
+# このファイルを変えたら scripts/lock.sh を実行し、ライセンスと既知の勧告を確かめる（指示書2章-6）。
+# 版は、公開から2週間以上たったもののうち最新を書く（scripts/lock.sh の冒頭を参照）。
+
+starlette==1.11.0        # HTTP の受け口。2週間未満だが、勧告の修正版なので例外にしている（scripts/lock.sh の EXCEPTIONS）
+uvicorn==0.55.0          # HTTP サーバ（extras は付けない）
+weaviate-client==4.25.1  # Weaviate のハイブリッド検索（ingest と同じ版）
+PyYAML==6.0.4            # config.yaml の読み込み
+httpx                    # Ollama の API の呼び出し（版の範囲は weaviate-client の指定に従う）
