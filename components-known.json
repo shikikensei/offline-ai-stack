@@ -1,0 +1,236 @@
+{
+  "説明": [
+    "部品・ライセンス一覧（components.md）を作るときに使う、人が確かめた対応表。scripts/make-components.sh が読む。",
+    "ここに無いもの、版が違うものは、一覧で「要確認」になる（空欄のまま通さない）。足すときは、出どころを自分で読んでから書く。",
+    "licenses：ライセンスの区分（指示書2章-6）。permissive＝寛容／unmodified＝無改変で使う場合に限り可（MPL-2.0）／runtime＝実行時ライブラリとしてのリンク・同梱に限り可（LGPL、例外つき GPL）／copyleft＝import・リンクは不可。単体のツール・コンテナとして使うだけなら、一覧に載せて可／noncommercial＝不可／custom＝独自ライセンス。条件を一覧に書く。",
+    "ここに無い名前のライセンスは「要確認」になる。"
+  ],
+  "licenses": {
+    "MIT": "permissive",
+    "MIT-0": "permissive",
+    "MIT-CMU": "permissive",
+    "MIT-open-group": "permissive",
+    "BSD-2-Clause": "permissive",
+    "BSD-3-Clause": "permissive",
+    "BSD-3-Clause-Open-MPI": "permissive",
+    "Apache-2.0": "permissive",
+    "PSF-2.0": "permissive",
+    "Zlib": "permissive",
+    "bzip2-1.0.6": "permissive",
+    "0BSD": "permissive",
+    "CC0-1.0": "permissive",
+    "ISC": "permissive",
+    "CNRI-Python": "permissive",
+    "FTL": "permissive",
+    "IJG": "permissive",
+    "libpng-2.0": "permissive",
+    "libtiff": "permissive",
+    "HarfBuzz-Old-MIT": "permissive",
+    "Public-Domain": "permissive",
+    "MPL-2.0": "unmodified",
+    "LGPL-2.1-or-later": "runtime",
+    "LGPL-2.1-only": "runtime",
+    "LGPL-3.0-or-later": "runtime",
+    "LGPL-3.0-only": "runtime",
+    "GPL-3.0-or-later WITH GCC-exception-3.1": "runtime",
+    "GPL-2.0-only": "copyleft",
+    "GPL-2.0-or-later": "copyleft",
+    "GPL-3.0-only": "copyleft",
+    "GPL-3.0-or-later": "copyleft",
+    "AGPL-3.0-only": "copyleft",
+    "AGPL-3.0-or-later": "copyleft",
+    "CC-BY-NC-4.0": "noncommercial",
+    "CC-BY-NC-SA-4.0": "noncommercial",
+    "CC-BY-NC-ND-4.0": "noncommercial",
+    "Open-WebUI-License": "custom",
+    "Weaviate-License": "custom"
+  },
+  "license_notes": {
+    "HarfBuzz-Old-MIT": "SPDX の ID ではない。HarfBuzz の文書の呼び名（\"Old MIT\"）",
+    "Public-Domain": "SPDX の ID ではない。文書に「パブリックドメイン」と書かれているもの",
+    "MIT-open-group": "The Open Group の許諾文（MIT 形式）"
+  },
+  "aliases": {
+    "説明": "メタデータの License の文字列（1行のものだけ）と、分類子を、上の名前に読み替える表。あいまいな表記（BSD、BSD License、Apache License など）は入れない。入れないものは、python の欄で個別に確かめる。",
+    "license": {
+      "Apache 2.0": "Apache-2.0",
+      "Apache License, Version 2.0": "Apache-2.0",
+      "BSD 3-clause": "BSD-3-Clause",
+      "ISC License": "ISC",
+      "MIT License": "MIT"
+    },
+    "classifier": {
+      "License :: OSI Approved :: MIT License": "MIT"
+    }
+  },
+  "images": [
+    {
+      "name": "docker.io/ollama/ollama",
+      "tag": "0.40.22",
+      "license": "MIT",
+      "conditions": "イメージには、土台の OS と GPU 用のライブラリも入っている（個々のライセンスは調べていない。コンテナとして使うだけ）",
+      "source": "公式リポジトリ ollama/ollama のタグ v0.40.22 の LICENSE",
+      "checked": "2027-01-01"
+    },
+    {
+      "name": "docker.io/semitechnologies/weaviate",
+      "tag": "1.41.3",
+      "license": "BSD-3-Clause",
+      "license_note": "wl/ ディレクトリは Weaviate License。右の欄",
+      "conditions": "リポジトリの wl/ ディレクトリ（企業向けの機能：シャードの自己復旧、重複を除いたバックアップ、名前空間、API キーの期限、シャードの再配置の計画）は Weaviate License で、ライセンスキーがあるときだけ有効になる。ver0 はライセンスキーを設定せず（Community Edition）、これらの機能を使わない。LICENSE_KEY・LICENSE_KEY_FILE を設定しないこと（scripts/verify.sh の 0-7 が確かめる）",
+      "source": "公式リポジトリ weaviate/weaviate のタグ v1.41.3 の LICENSE と wl/LICENSE-WEAVIATE、公式ドキュメント docs.weaviate.io/deploy/enterprise",
+      "checked": "2027-01-01"
+    },
+    {
+      "name": "ghcr.io/open-webui/open-webui",
+      "tag": "v0.14.0-slim",
+      "license": "Open-WebUI-License",
+      "conditions": "BSD-3-Clause の3条項に、4条が付く：「Open WebUI」の名称・ロゴなどの表示を変えない・消さない・隠さない。例外は、30 日の間の利用者が 50 人以下、著作権者の書面の許可、企業向けライセンスのどれか。ver0 は表示を変えていない。以前のライセンスの部分は LICENSE_HISTORY による",
+      "source": "公式リポジトリ open-webui/open-webui のタグ v0.14.0 の LICENSE",
+      "checked": "2027-01-01"
+    },
+    {
+      "name": "docker.io/library/python",
+      "tag": "3.12.16-slim-bookworm",
+      "license": "PSF-2.0",
+      "conditions": "Python 本体のライセンス。イメージには Debian 12 のパッケージも入っている（個々のライセンスは、イメージの中の /usr/share/doc/<パッケージ>/copyright。自作コードがつながるものは、下の「リンク先」の表）",
+      "source": "Docker 公式イメージの説明（docker-library/docs の python/license.md）と、Python の公式ドキュメントのライセンスのページ",
+      "checked": "2027-01-01"
+    }
+  ],
+  "models": [
+    {
+      "name": "snowflake-arctic-embed2:latest",
+      "id": "5de93a84837d",
+      "license": "Apache-2.0",
+      "conditions": "",
+      "source": "Ollama の配布物に license の層が無い。配布元（Snowflake）のモデルカードの license: apache-2.0 と、配布物の template の層に入っている Apache-2.0 の全文（docs/progress.md の表の31）",
+      "checked": "2027-01-01"
+    }
+  ],
+  "tools": [
+    {
+      "name": "podman",
+      "version": "4.9.3",
+      "license": "Apache-2.0",
+      "conditions": "前提ソフト（バンドルに含めない）",
+      "source": "公式リポジトリ containers/podman のタグ v4.9.3 の LICENSE",
+      "checked": "2027-01-01"
+    }
+  ],
+  "python": [
+    {
+      "name": "pypdfium2",
+      "version": "5.15.2",
+      "license": "Apache-2.0 OR BSD-3-Clause",
+      "note": "メタデータの表記は「BSD-3-Clause, Apache-2.0, dependency licenses」。同梱の PDFium は「同梱ライブラリ」の表",
+      "source": "wheel の中のライセンス文書（docs/progress.md の「pypdfium2 の同梱ライセンス」）",
+      "checked": "2026-12-18"
+    },
+    {
+      "name": "Jinja2",
+      "version": "3.1.6",
+      "license": "BSD-3-Clause",
+      "note": "メタデータは分類子「BSD License」だけ",
+      "source": "wheel の中の LICENSE.txt（3条項）",
+      "checked": "2027-01-01"
+    },
+    {
+      "name": "nest-asyncio",
+      "version": "1.6.0",
+      "license": "BSD-2-Clause",
+      "note": "メタデータの表記は「BSD」",
+      "source": "wheel の中の LICENSE（BSD 2-Clause License）",
+      "checked": "2027-01-01"
+    },
+    {
+      "name": "scikit-network",
+      "version": "0.33.5",
+      "license": "BSD-3-Clause",
+      "note": "メタデータの表記は「BSD License」",
+      "source": "wheel の中の LICENSE（3条項）",
+      "checked": "2027-01-01"
+    },
+    {
+      "name": "ragas",
+      "version": "0.4.4",
+      "license": "Apache-2.0",
+      "note": "メタデータの License は、Apache License 2.0 の全文",
+      "source": "wheel の中の LICENSE（Apache License Version 2.0）",
+      "checked": "2027-01-01"
+    },
+    {
+      "name": "scipy",
+      "version": "1.18.1",
+      "license": "BSD-3-Clause",
+      "note": "メタデータの License は、許諾文の全文。同梱のライブラリは「同梱ライブラリ」の表",
+      "source": "wheel の中の LICENSE.txt（3条項）",
+      "checked": "2027-01-01"
+    },
+    {
+      "name": "tiktoken",
+      "version": "0.14.0",
+      "license": "MIT",
+      "note": "メタデータの License は、MIT License の全文",
+      "source": "wheel の中の LICENSE（MIT License）",
+      "checked": "2027-01-01"
+    }
+  ],
+  "debian": {
+    "説明": "土台のイメージ（Debian 12）のパッケージ。license は、パッケージの copyright の表記（docs/progress.md の「リンク先の実行時ライブラリ」「使っていない標準モジュールのリンク先」）。expression があるものは、パッケージの共有ライブラリからのリンク先として判定できる。no_import は、自作コードから import しない標準モジュール。",
+    "packages": {
+      "libc6": {"license": "LGPL-2.1 以降", "expression": "LGPL-2.1-or-later"},
+      "libgcc-s1": {"license": "GPL-3 以降＋GCC Runtime Library Exception 3.1", "expression": "GPL-3.0-or-later WITH GCC-exception-3.1"},
+      "libstdc++6": {"license": "GPL-3 以降＋GCC Runtime Library Exception 3.1", "expression": "GPL-3.0-or-later WITH GCC-exception-3.1"},
+      "zlib1g": {"license": "Zlib", "expression": "Zlib"},
+      "libffi8": {"license": "Expat（MIT）", "expression": "MIT"},
+      "libssl3": {"license": "Apache-2.0", "expression": "Apache-2.0"},
+      "libbz2-1.0": {"license": "BSD-variant（bzip2 のライセンス）", "expression": "bzip2-1.0.6"},
+      "liblzma5": {"license": "PD（パブリックドメイン）", "expression": "Public-Domain"},
+      "libuuid1": {"license": "BSD-3-clause", "expression": "BSD-3-Clause"},
+      "libtinfo6": {"license": "MIT/X11"},
+      "libncursesw6": {"license": "MIT/X11"},
+      "libsqlite3-0": {"license": "public-domain"},
+      "libtirpc3": {"license": "BSD-3-Clause"},
+      "libnsl2": {"license": "LGPL-2.1+ と LGPL-2.1、一部が BSD-3-clause"},
+      "libreadline8": {"license": "GPL-3+", "no_import": true},
+      "libgdbm6": {"license": "GPL-3+", "no_import": true},
+      "libdb5.3": {"license": "Sleepycat and BSD-3-clause", "no_import": true},
+      "libcrypt1": {"license": "License 欄が無い（本文に LGPL・GPL・パブリックドメインの語。個別には読んでいない）"},
+      "libgssapi-krb5-2": {"license": "License 欄が無い（個別には読んでいない）", "no_import": true},
+      "libkrb5-3": {"license": "License 欄が無い（BSD 形式と MIT 形式の許諾文が中心。GPL に触れる箇所がある。個別には読んでいない）", "no_import": true},
+      "libk5crypto3": {"license": "License 欄が無い（個別には読んでいない）", "no_import": true},
+      "libkrb5support0": {"license": "License 欄が無い（個別には読んでいない）", "no_import": true},
+      "libkeyutils1": {"license": "GPL-2+（ライブラリ本体は LGPL-2+）", "no_import": true},
+      "libcom-err2": {"license": "GPL-2（元のソース一式の表記）", "no_import": true}
+    }
+  },
+  "bundled": {
+    "説明": "wheel に同梱された共有ライブラリ。owner は site-packages の直下の名前、prefix はファイル名の先頭。",
+    "libraries": [
+      {"owner": "numpy.libs", "prefix": "libscipy_openblas", "name": "OpenBLAS（LAPACK と、静的に含む libgfortran）", "license": "BSD-3-Clause AND BSD-3-Clause-Open-MPI AND GPL-3.0-or-later WITH GCC-exception-3.1", "source": "numpy の wheel の LICENSE.txt"},
+      {"owner": "scipy.libs", "prefix": "libscipy_openblas", "name": "OpenBLAS（LAPACK を含む）", "license": "BSD-3-Clause AND BSD-3-Clause-Open-MPI", "source": "scipy の wheel の LICENSE.txt"},
+      {"owner": "scipy.libs", "prefix": "libgfortran", "name": "libgfortran（GCC の実行時ライブラリ）", "license": "GPL-3.0-or-later WITH GCC-exception-3.1", "source": "scipy の wheel の LICENSE.txt"},
+      {"owner": "scipy.libs", "prefix": "libquadmath", "name": "libquadmath", "license": "LGPL-2.1-or-later", "source": "scipy の wheel の LICENSE.txt"},
+      {"owner": "scikit_network.libs", "prefix": "libgomp", "name": "libgomp（GCC の実行時ライブラリ）", "license": "GPL-3.0-or-later WITH GCC-exception-3.1", "source": "wheel に記載が無い。GCC の実行時ライブラリのライセンス（docs/progress.md の表の22）"},
+      {"owner": "pillow.libs", "prefix": "libXau", "name": "libXau", "license": "MIT-open-group", "source": "pillow の wheel の LICENSE（XAU の節）"},
+      {"owner": "pillow.libs", "prefix": "libavif", "name": "libavif（AOM、dav1d、libyuv を含む）", "license": "BSD-2-Clause AND BSD-3-Clause", "source": "pillow の wheel の LICENSE（LIBAVIF、AOM、DAV1D、LIBYUV の節）"},
+      {"owner": "pillow.libs", "prefix": "libbrotli", "name": "Brotli", "license": "MIT", "source": "pillow の wheel の LICENSE（BROTLI の節）"},
+      {"owner": "pillow.libs", "prefix": "libfreetype", "name": "FreeType", "license": "FTL", "source": "pillow の wheel の LICENSE（FREETYPE2 の節。FTL か GPL-2 の選択で、FTL を選ぶ）"},
+      {"owner": "pillow.libs", "prefix": "libharfbuzz", "name": "HarfBuzz", "license": "HarfBuzz-Old-MIT", "source": "pillow の wheel の LICENSE（HARFBUZZ の節）"},
+      {"owner": "pillow.libs", "prefix": "libjpeg", "name": "libjpeg（libjpeg-turbo）", "license": "IJG", "source": "pillow の wheel の LICENSE（LIBJPEG の節）"},
+      {"owner": "pillow.libs", "prefix": "liblcms2", "name": "Little CMS", "license": "MIT", "source": "pillow の wheel の LICENSE（LCMS2 の節）"},
+      {"owner": "pillow.libs", "prefix": "liblzma", "name": "liblzma（XZ Utils）", "license": "Public-Domain", "source": "pillow の wheel の LICENSE（LIBLZMA の節：liblzma is in the public domain）"},
+      {"owner": "pillow.libs", "prefix": "libopenjp2", "name": "OpenJPEG", "license": "BSD-2-Clause", "source": "pillow の wheel の LICENSE（OPENJPEG の節）"},
+      {"owner": "pillow.libs", "prefix": "libpng16", "name": "libpng", "license": "libpng-2.0", "source": "pillow の wheel の LICENSE（LIBPNG の節）"},
+      {"owner": "pillow.libs", "prefix": "libsharpyuv", "name": "libsharpyuv（libwebp の一部）", "license": "BSD-3-Clause", "source": "pillow の wheel の LICENSE（LIBWEBP の節）"},
+      {"owner": "pillow.libs", "prefix": "libtiff", "name": "libtiff", "license": "libtiff", "source": "pillow の wheel の LICENSE（LIBTIFF の節）"},
+      {"owner": "pillow.libs", "prefix": "libwebp", "name": "libwebp", "license": "BSD-3-Clause", "source": "pillow の wheel の LICENSE（LIBWEBP の節）"},
+      {"owner": "pillow.libs", "prefix": "libxcb", "name": "libxcb", "license": "MIT", "source": "pillow の wheel の LICENSE（XCB の節）"},
+      {"owner": "pillow.libs", "prefix": "libzstd", "name": "Zstandard", "license": "BSD-3-Clause", "source": "pillow の wheel の LICENSE（ZSTD の節）"},
+      {"owner": "pyarrow", "prefix": "libarrow", "name": "Apache Arrow（C++ の本体）", "license": "Apache-2.0", "source": "pyarrow の wheel の LICENSE.txt（静的に含む第三者の部品の許諾文も、この文書にある。例外条項の無い GPL・AGPL の語は無い：docs/progress.md のステップ5）"},
+      {"owner": "pyarrow", "prefix": "libparquet", "name": "Apache Parquet（C++ の本体）", "license": "Apache-2.0", "source": "pyarrow の wheel の LICENSE.txt"},
+      {"owner": "pypdfium2_raw", "prefix": "libpdfium", "name": "PDFium（FreeType、ICU、libjpeg-turbo などを静的に含む）", "license": "BSD-3-Clause", "source": "pypdfium2 の wheel の BUILD_LICENSES/（PDFium 本体は3条項の BSD。含む部品の文書は docs/progress.md の「pypdfium2 の同梱ライセンス」。例外条項の無い GPL・AGPL は無い：表の6）"}
+    ]
+  }
+}

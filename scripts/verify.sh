@@ -5,7 +5,7 @@
 #   scripts/verify.sh step1 step2    複数のステップ
 #   scripts/verify.sh all            実装済みの全ステップ
 #
-# どの呼び方でも、常時検査（13.3 の 0-1〜0-6）を最初に実行する。
+# どの呼び方でも、常時検査（13.3 の 0-1〜0-6 と、足した 0-7）を最初に実行する。
 # × が1件も無いときだけ終了コード0。× があれば1。呼び方の誤りは2。
 # 前提：scripts/up.sh（または podman compose up -d）でサービスが起動していること。
 # ホスト側で使う道具：bash、awk、grep、sed、find、python3（標準ライブラリ）、podman と、
@@ -15,7 +15,7 @@
 set -u
 source "$(dirname "${BASH_SOURCE[0]}")/lib/env.sh"
 
-IMPLEMENTED_STEPS=(step1 step2 step3 step4 step5 step6)    # all で実行するステップ。ステップを実装したら足す
+IMPLEMENTED_STEPS=(step1 step2 step3 step4 step5 step6 step7)    # all で実行するステップ。ステップを実装したら足す
 WEBUI_HOST_ADDR="127.0.0.1:3000"   # compose.yaml の open-webui の公開先
 COMPOSE_PROJECT="$(awk '$1 == "name:" { print $2; exit }' compose.yaml)"
 WEAVIATE_INTERNAL_URL="http://weaviate:8080"   # 内部ネットワーク上の Weaviate
@@ -45,6 +45,7 @@ VERIFY_TMP=""
 STEP3_TMP=""      # ステップ3の応答の置き場（回答の本文が入る。表示はしない）
 STEP4_TMP=""      # ステップ4の応答と、トレースの表示結果の置き場（同上）
 STEP5_TMP=""      # ステップ5の、絞った eval run の出力などの置き場
+STEP7_TMP=""      # ステップ7の、検証用に生成した一覧と、作りものの事実の置き場
 verify_collection_used=0
 
 # 表示は1件1行。理由が複数行でも「、」でつないで1行にする。
@@ -309,6 +310,7 @@ cleanup() {
   [ -n "$STEP4_TMP" ] && [ -d "$STEP4_TMP" ] && rm -rf -- "$STEP4_TMP"
   step5_remove_subset
   [ -n "$STEP5_TMP" ] && [ -d "$STEP5_TMP" ] && rm -rf -- "$STEP5_TMP"
+  [ -n "$STEP7_TMP" ] && [ -d "$STEP7_TMP" ] && rm -rf -- "$STEP7_TMP"
   return 0
 }
 trap cleanup EXIT
@@ -1873,6 +1875,41 @@ sys.exit(1 if hits else 0)
     none:*) ok 0-6 "評価セットの質問文がコード・プロンプト・スクリプトに含まれていない（${out#none:} 問）" ;;
     *)      ng 0-6 "評価セットの質問文がコード・プロンプト・スクリプトに含まれていない" "$out" ;;
   esac
+
+  # 0-7 Weaviate に、企業向けの機能（Weaviate License）のライセンスキーが設定されていない（docs/progress.md の表の32）
+  #     Weaviate 1.41.3 のリポジトリは、wl/ の外が BSD-3-Clause、wl/ の中が Weaviate License。wl/ の機能は、
+  #     ライセンスキーがあるときだけ有効になる（公式ドキュメント deploy/enterprise）。キーの設定と、企業向けの機能を
+  #     有効にする環境変数が、compose にも、動いているコンテナにも無いことと、/v1/meta が Community Edition と
+  #     答えることを確かめる。環境変数は名前だけを読む（値は読まない）。
+  local wv_names="LICENSE_KEY LICENSE_KEY_FILE SELF_RECOVERY_ENABLED BACKUP_DEDUPE_ENABLED NAMESPACES_ENABLED AUTHENTICATION_DB_USERS_ENABLED"
+  local wv_title="Weaviate にライセンスキーと企業向けの機能の設定が無い（Community Edition）" n edition
+  bad=()
+  for n in $wv_names; do
+    grep -Eq "^[[:space:]]*(-[[:space:]]*)?[\"']?${n}[\"']?[[:space:]]*[:=]" compose.yaml && bad+=("compose.yaml に ${n} がある")
+  done
+  grep -Eq '^[[:space:]]*env_file:' compose.yaml && bad+=("compose.yaml に env_file がある（環境変数を外のファイルから渡す書き方。中身を確かめられない）")
+  if out="$(podman inspect weaviate --format '{{range .Config.Env}}{{println .}}{{end}}' 2>/dev/null)" && [ -n "$out" ]; then
+    for n in $wv_names; do
+      printf '%s\n' "$out" | cut -d= -f1 | grep -qx "$n" && bad+=("動いている weaviate コンテナに ${n} がある")
+    done
+  else
+    bad+=("weaviate コンテナの設定を読めなかった（podman compose up -d で起動しているか確かめる）")
+  fi
+  edition="$(podman exec open-webui python3 -c '
+import json, sys, urllib.request
+try:
+    d = json.load(urllib.request.urlopen(sys.argv[1] + "/v1/meta", timeout=10))
+    lic = d.get("license")
+    print("edition:%s" % lic.get("edition") if isinstance(lic, dict) else "license の項目が無い")
+except Exception as e:
+    print("error: %s" % e)
+' "$WEAVIATE_INTERNAL_URL" 2>&1)"
+  [ "$edition" = "edition:community" ] || bad+=("/v1/meta の license.edition が community ではない（${edition}）")
+  if [ "${#bad[@]}" -gt 0 ]; then
+    ng 0-7 "$wv_title" "$(printf '%s\n' "${bad[@]}")"
+  else
+    ok 0-7 "${wv_title}（/v1/meta の license.edition が community）"
+  fi
 }
 
 step1() {
@@ -3213,6 +3250,548 @@ step6() {
   fi
 
   rm -rf -- "$tmp"
+}
+
+# ステップ7の検査の本体（ホストの python3、標準ライブラリだけ）。
+#   check <ID> <一覧> ...        一覧（components.md）の中身を調べる
+#   fake <7-6|7-7> <作業用の場所>  作りものの事実から一覧を作らせて、警告と「要確認」の数え方を調べる
+# 成功なら説明を1行表示して終了コード0。失敗なら理由を表示して1。
+STEP7_PY="$(cat <<'PY'
+import copy, json, os, re, subprocess, sys
+
+EMPTY = ("", "（空）", "－", "-")
+
+
+def norm(name):
+    return re.sub(r"[-_.]+", "-", name).lower()
+
+
+def fail(*lines):
+    print("\n".join(lines))
+    sys.exit(1)
+
+
+def parse(path):
+    """一覧を読む。戻り値は (先頭の件数 {名前: 数}, {見出し: [行(欄の名前 → 値)]})"""
+    counts, sections, heading, header = {}, {}, "", None
+    with open(path, encoding="utf-8") as f:
+        for line in f:
+            line = line.rstrip("\n")
+            m = re.match(r"^- (要確認|不適合)：(\d+) 件$", line)
+            if m and not heading:
+                counts[m.group(1)] = int(m.group(2))
+            m = re.match(r"^#{2,3} (.+)$", line)
+            if m:
+                heading, header = m.group(1).strip(), None
+                sections.setdefault(heading, [])
+                continue
+            if line.startswith("|"):
+                cells = [c.strip() for c in line.strip().strip("|").split("|")]
+                if header is None:
+                    header = cells
+                elif all(re.fullmatch(r"-+", c) for c in cells):
+                    continue
+                elif len(cells) != len(header):
+                    fail("表の欄の数が合わない行がある（%s）: %s" % (heading, line[:80]))
+                else:
+                    sections[heading].append(dict(zip(header, cells)))
+            elif line.strip() == "":
+                header = None
+    return counts, sections
+
+
+def need(row, cols, what, problems):
+    """行の、指定した欄が空でないこと。ライセンスの欄は「要確認」でも空ではない（数えるのは 7-9）"""
+    for c in cols:
+        if c not in row:
+            problems.append("%s：欄「%s」が無い" % (what, c))
+        elif row[c] in EMPTY:
+            problems.append("%s：欄「%s」が空" % (what, c))
+
+
+def split_ref(ref):
+    digest = ""
+    if "@" in ref:
+        ref, digest = ref.split("@", 1)
+    name, tag = ref, ""
+    if ":" in ref.rsplit("/", 1)[-1]:
+        name, tag = ref.rsplit(":", 1)
+    return name, tag, digest
+
+
+def services(table_file):
+    out = []
+    with open(table_file, encoding="utf-8") as f:
+        for line in f:
+            p = line.rstrip("\n").split("\t")
+            if len(p) == 5:
+                out.append({"service": p[0], "built": p[1] == "1", "image": p[3], "def": p[4]})
+    if not out:
+        fail("compose.yaml からサービスを1件も読めなかった")
+    return out
+
+
+def lock_entries(path):
+    out = []
+    with open(path, encoding="utf-8") as f:
+        for line in f:
+            m = re.match(r"^([A-Za-z0-9_.-]+)==([^\s\\;]+)", line)
+            if m:
+                out.append((m.group(1), m.group(2)))
+    return out
+
+
+def check(cid, md, args):
+    counts, sec = parse(md)
+    problems = []
+    if cid == "7-2":
+        rows = {r.get("サービス"): r for r in sec.get("コンテナイメージ", [])}
+        svcs = services(args[0])
+        for s in svcs:
+            r = rows.get(s["service"])
+            if r is None:
+                problems.append("%s が載っていない" % s["service"])
+                continue
+            need(r, ["名称", "タグ", "ダイジェスト", "ライセンス", "判定"], s["service"], problems)
+            name, tag, digest = split_ref(s["image"])
+            if r.get("名称") != name or r.get("タグ") != tag:
+                problems.append("%s：名称かタグが compose.yaml と違う" % s["service"])
+            if s["built"]:
+                if not re.match(r"^[0-9a-f]{64}（", r.get("ダイジェスト", "")):
+                    problems.append("%s：自作イメージのイメージ ID が載っていない" % s["service"])
+            elif not digest or r.get("ダイジェスト") != digest:
+                problems.append("%s：ダイジェストが compose.yaml と違う" % s["service"])
+        if len(rows) != len(svcs):
+            problems.append("載っているイメージの数（%d）が、compose.yaml のサービスの数（%d）と違う" % (len(rows), len(svcs)))
+        if problems:
+            fail(*problems)
+        print("%d 件" % len(svcs))
+    elif cid == "7-3":
+        total = []
+        built = [s for s in services(args[0]) if s["built"]]
+        if not built:
+            fail("自作イメージが1つも無い")
+        for s in built:
+            lock = os.path.join(os.path.dirname(s["def"]), "requirements.lock")
+            if s["def"] == "-" or not os.path.exists(lock):
+                problems.append("%s：ロックファイルが見つからない" % s["service"])
+                continue
+            entries = lock_entries(lock)
+            if not entries:
+                problems.append("%s：ロックファイルからパッケージを1件も読めなかった" % s["service"])
+            rows = {norm(r.get("名称", "")): r for r in sec.get("Python パッケージ：%s" % s["service"], [])}
+            for name, version in entries:
+                r = rows.get(norm(name))
+                if r is None:
+                    problems.append("%s：%s が載っていない" % (s["service"], name))
+                    continue
+                need(r, ["名称", "版", "ライセンス", "判定"], "%s の %s" % (s["service"], name), problems)
+                if r.get("版") != version:
+                    problems.append("%s：%s の版が、ロック（%s）と違う" % (s["service"], name, version))
+            total.append("%s %d 件" % (s["service"], len(entries)))
+        if problems:
+            fail(*problems[:12])
+        print("、".join(total))
+    elif cid == "7-4":
+        models = []
+        with open(args[0], encoding="utf-8") as f:
+            for line in f.read().splitlines()[1:]:
+                p = line.split()
+                if len(p) >= 4:
+                    models.append((p[0], p[1], "%s %s" % (p[2], p[3])))
+        if not models:
+            fail("ollama list から、取得済みのモデルを1件も読めなかった")
+        rows = {r.get("名称"): r for r in sec.get("モデル", [])}
+        for name, mid, size in models:
+            r = rows.get(name)
+            if r is None:
+                problems.append("%s が載っていない" % name)
+                continue
+            need(r, ["名称", "版（ID）", "ライセンス", "ファイルサイズ", "判定"], name, problems)
+            if r.get("版（ID）") != mid or r.get("ファイルサイズ") != size:
+                problems.append("%s：ID かサイズが、ollama list と違う" % name)
+        if len(rows) != len(models):
+            problems.append("載っているモデルの数（%d）が、取得済みの数（%d）と違う" % (len(rows), len(models)))
+        if problems:
+            fail(*problems)
+        print("%d 件" % len(models))
+    elif cid == "7-5":
+        rows = {norm(r.get("名称", "")): r for r in sec.get("単体ツール", [])}
+        r = rows.get("podman-compose")
+        if r is None:
+            fail("podman-compose が載っていない")
+        need(r, ["名称", "版", "ライセンス", "判定"], "podman-compose", problems)
+        if r.get("版") != args[0]:
+            problems.append("podman-compose の版（%s）が、導入する版（%s）と違う" % (r.get("版"), args[0]))
+        for name, row in rows.items():
+            need(row, ["名称", "版", "ライセンス", "判定"], name, problems)
+        if problems:
+            fail(*problems)
+        print("%d 件。podman-compose %s は %s" % (len(rows), r["版"], r["ライセンス"]))
+    elif cid == "7-9":
+        for k in ("要確認", "不適合"):
+            if k not in counts:
+                problems.append("一覧の先頭に「%s」の件数が無い" % k)
+            elif counts[k] != 0:
+                problems.append("%s が %d 件ある" % (k, counts[k]))
+        marked = 0
+        for heading, rows in sec.items():
+            for r in rows:
+                for col, value in r.items():
+                    if value == "（空）":
+                        problems.append("%s に、空の欄がある（%s）" % (heading, col))
+                    if (col == "判定" and not value.startswith("可")) or (col.startswith("ライセンス") and value == "要確認"):
+                        marked += 1
+        if marked:
+            problems.append("判定が「可」でない行が %d 行ある" % marked)
+        if not any(sec.values()):
+            problems.append("一覧に行が1つも無い")
+        if problems:
+            fail(*problems[:12])
+        print("載っている行は %d" % sum(len(r) for r in sec.values()))
+    elif cid == "7-10":
+        built = [s for s in services(args[0]) if s["built"]]
+        notes = []
+        for s in built:
+            linked = sec.get("リンク先の実行時ライブラリ：%s" % s["service"])
+            bundled = sec.get("同梱ライブラリ：%s" % s["service"])
+            if linked is None or bundled is None:
+                problems.append("%s：リンク先か同梱ライブラリの節が無い" % s["service"])
+                continue
+            if not linked:
+                problems.append("%s：リンク先が1件も載っていない（コンパイル済みのパッケージは、少なくとも libc にリンクする）" % s["service"])
+            for r in linked:
+                need(r, ["Debian パッケージ", "版", "ライブラリ", "ライセンス", "判定"], "%s のリンク先" % s["service"], problems)
+            for r in bundled:
+                need(r, ["置き場", "名称", "ファイル", "ライセンス", "判定"], "%s の同梱ライブラリ" % s["service"], problems)
+            lock = os.path.join(os.path.dirname(s["def"]), "requirements.lock")
+            names = {norm(n) for n, _ in lock_entries(lock)} if os.path.exists(lock) else set()
+            if "certifi" in names:
+                rows = [r for r in sec.get("Python パッケージ：%s" % s["service"], []) if norm(r.get("名称", "")) == "certifi"]
+                if not rows or "MPL-2.0" not in rows[0].get("ライセンス", "") or "無改変で使用" not in rows[0].get("判定", ""):
+                    problems.append("%s：certifi の行に、MPL-2.0 と「無改変で使用」が無い" % s["service"])
+            notes.append("%s：リンク先 %d、同梱 %d" % (s["service"], len(linked), len(bundled)))
+        if problems:
+            fail(*problems[:12])
+        print("、".join(notes))
+    else:
+        fail("知らない検査: %s" % cid)
+
+
+# ---- 作りものの事実で、警告と「要確認」の数え方を調べる
+
+def base_facts(known):
+    img = known["images"][0]
+    base = known["images"][-1]
+    return {
+        "images": [
+            {"service": "svc-a", "name": img["name"], "tag": img["tag"], "built": False, "digest": "sha256:" + "1" * 64, "image_id": "2" * 64},
+            {"service": "svc-b", "name": "localhost/test/own", "tag": "t0", "built": True, "image_id": "3" * 64,
+             "base": {"name": base["name"], "tag": base["tag"], "digest": "sha256:" + "4" * 64},
+             "lock_file": "images/test/requirements.lock", "lock": [{"name": "pkg-ok", "version": "1.0"}],
+             "probe": {"python": "3.12.0", "os": "Debian 12", "missing": [], "stdlib": [],
+                       "packages": [{"name": "pkg-ok", "version": "1.0", "expression": "MIT", "license": "", "classifiers": []}],
+                       "linked": [{"package": "libc6", "version": "1", "files": ["libc.so.6"], "users": ["pkg-ok"]}],
+                       "bundled": []}},
+        ],
+        "models": [{"name": "model-ok:latest", "id": "aaaaaaaaaaaa", "size": "1.0 GB",
+                    "license_head": ["MIT License", "Permission is hereby granted, free of charge, to any person"],
+                    "license_tail": ["OUT OF OR IN CONNECTION WITH", "SOFTWARE."], "license_lines": 17}],
+        "tools": [{"name": "tool-ok", "version": "1.0", "expression": "GPL-2.0-only", "license": "", "classifiers": [], "role": "検証用"}],
+    }
+
+
+def pkg(name, **kw):
+    d = {"name": name, "version": "1.0", "expression": "", "license": "", "classifiers": []}
+    d.update(kw)
+    return d
+
+
+def generate(tmp, label, facts, known_path):
+    facts_path = os.path.join(tmp, "facts-%s.json" % label)
+    out_path = os.path.join(tmp, "out-%s.md" % label)
+    with open(facts_path, "w", encoding="utf-8") as f:
+        json.dump(facts, f, ensure_ascii=False)
+    r = subprocess.run(["scripts/make-components.sh", "--facts", facts_path, "--known", known_path, "--out", out_path],
+                       capture_output=True, text=True)
+    if not os.path.exists(out_path):
+        fail("作りものの事実（%s）から一覧を作れなかった（終了コード %d）: %s" % (label, r.returncode, (r.stderr or r.stdout).strip()[:300]))
+    counts, sec = parse(out_path)
+    with open(out_path, encoding="utf-8") as f:
+        text = f.read()
+    return r, counts, sec, text
+
+
+def no_blank(label, sec, problems):
+    """ライセンスと判定の欄が空の行が無い"""
+    for heading, rows in sec.items():
+        for r in rows:
+            for col, value in r.items():
+                if (col.startswith("ライセンス") or col == "判定") and value in EMPTY:
+                    problems.append("%s：%s に、欄「%s」が空の行がある" % (label, heading, col))
+
+
+def fake(cid, tmp):
+    with open("components-known.json", encoding="utf-8") as f:
+        known = json.load(f)
+    # 検証用の対応表：本物に、検証用の行を足したもの（本物のファイルは書き換えない）
+    known["debian"]["packages"]["libtest-gpl"] = {"license": "GPL-3+", "expression": "GPL-3.0-or-later"}
+    known["python"].append({"name": "pkg-pinned", "version": "2.0", "license": "MIT", "source": "検証用"})
+    known["models"].append({"name": "model-table:latest", "id": "bbbbbbbbbbbb", "license": "Apache-2.0", "source": "検証用"})
+    known["tools"].append({"name": "tool-table", "version": "1.0", "license": "Apache-2.0", "source": "検証用"})
+    known_path = os.path.join(tmp, "known.json")
+    with open(known_path, "w", encoding="utf-8") as f:
+        json.dump(known, f, ensure_ascii=False)
+
+    problems = []
+    # まず、混ぜものの無い入力：警告が出ず、どちらも 0 件で、終了コード 0
+    r, counts, sec, text = generate(tmp, "clean", base_facts(known), known_path)
+    if r.returncode != 0 or counts.get("要確認") != 0 or counts.get("不適合") != 0 or "警告" in r.stderr:
+        fail("混ぜものの無い入力で、警告か件数が出た（終了コード %d、要確認 %s、不適合 %s）: %s" % (
+            r.returncode, counts.get("要確認"), counts.get("不適合"), r.stderr.strip()[:300]))
+    no_blank("混ぜものの無い入力", sec, problems)
+
+    def add_pkg(f, p):
+        f["images"][1]["probe"]["packages"].append(p)
+        f["images"][1]["lock"].append({"name": p["name"], "version": p["version"]})
+
+    if cid == "7-6":
+        # (名前, 入れ方, 不適合になるはずか)
+        cases = [
+            ("bad-gpl", lambda f: add_pkg(f, pkg("bad-gpl", expression="GPL-3.0-only")), True),
+            ("bad-agpl", lambda f: add_pkg(f, pkg("bad-agpl", expression="AGPL-3.0-or-later")), True),
+            ("bad-gpl-text", lambda f: add_pkg(f, pkg("bad-gpl-text", license="GPL-2.0-only")), True),
+            ("bad-lgpl", lambda f: add_pkg(f, pkg("bad-lgpl", expression="LGPL-3.0-only")), True),
+            ("bad-nc", lambda f: add_pkg(f, pkg("bad-nc", expression="CC-BY-NC-4.0")), True),
+            ("bad-and", lambda f: add_pkg(f, pkg("bad-and", expression="MIT AND GPL-3.0-only")), True),
+            ("libtest-gpl", lambda f: f["images"][1]["probe"]["linked"].append(
+                {"package": "libtest-gpl", "version": "1", "files": ["libtestgpl.so.1"], "users": ["pkg-ok"]}), True),
+            ("bad-model:latest", lambda f: f["models"].append(
+                {"name": "bad-model:latest", "id": "cccccccccccc", "size": "1.0 GB", "license_head": []}), True),
+            # 合うもの：選べる式（どちらかが可）、無改変の MPL-2.0、例外つきの GPL へのリンク
+            ("fine-or", lambda f: add_pkg(f, pkg("fine-or", expression="GPL-3.0-only OR MIT")), False),
+            ("fine-mpl", lambda f: add_pkg(f, pkg("fine-mpl", expression="MPL-2.0")), False),
+            ("libgcc-s1", lambda f: f["images"][1]["probe"]["linked"].append(
+                {"package": "libgcc-s1", "version": "1", "files": ["libgcc_s.so.1"], "users": ["pkg-ok"]}), False),
+        ]
+        known["models"].append({"name": "bad-model:latest", "id": "cccccccccccc", "license": "CC-BY-NC-4.0", "source": "検証用"})
+        with open(known_path, "w", encoding="utf-8") as f:
+            json.dump(known, f, ensure_ascii=False)
+        facts = base_facts(known)
+        for _, mutate, _ in cases:
+            mutate(facts)
+        r, counts, sec, text = generate(tmp, "bad", facts, known_path)
+        expected = [n for n, _, bad in cases if bad]
+        warned = [l for l in r.stderr.splitlines() if l.startswith("警告") and "不適合" in l]
+        if counts.get("不適合") != len(expected):
+            problems.append("不適合の件数が %s（合わないものを %d 件混ぜた）" % (counts.get("不適合"), len(expected)))
+        if counts.get("要確認") != 0:
+            problems.append("ライセンスの分かっている入力なのに、要確認が %s 件" % counts.get("要確認"))
+        for n in expected:
+            if not any(n in l for l in warned):
+                problems.append("%s について、警告が出ていない" % n)
+        for n, _, bad in cases:
+            if not bad and any(n in l for l in r.stderr.splitlines() if l.startswith("警告")):
+                problems.append("決まりに合う %s に、警告が出た" % n)
+        if r.returncode != 1:
+            problems.append("合わないものがあるのに、終了コードが %d（1 のはず）" % r.returncode)
+        if "## 不適合の部品" not in text.split("## コンテナイメージ")[0]:
+            problems.append("不適合の部品の一覧が、先頭に無い")
+        no_blank("合わないものを混ぜた入力", sec, problems)
+        if problems:
+            fail(*problems[:12])
+        print("合わないもの %d 件に警告、合うもの %d 件には警告なし。混ぜない入力では警告なし" % (len(expected), len(cases) - len(expected)))
+        return
+
+    # 7-7：取り方ごとに「取れない」場合を作る。1つずつ入れて、1件ずつ「要確認」に数えられること
+    def image_unknown(f):
+        f["images"][0]["name"] = "example.invalid/none/unknown"
+
+    def image_tag(f):
+        f["images"][0]["tag"] = "0.0.0-other"
+
+    def image_nodigest(f):
+        f["images"][0]["digest"] = ""
+
+    def base_unknown(f):
+        f["images"][1]["base"]["tag"] = "0.0.0-other"
+
+    cases = [
+        ("イメージが対応表に無い", image_unknown),
+        ("イメージのタグが、確かめたものと違う", image_tag),
+        ("イメージのダイジェストが無い", image_nodigest),
+        ("土台のイメージのタグが、確かめたものと違う", base_unknown),
+        ("license の層が空で、対応表に無いモデル", lambda f: f["models"].append({"name": "model-x:latest", "id": "dddddddddddd", "size": "1 GB", "license_head": []})),
+        ("license の層が空で、対応表と ID が違うモデル", lambda f: f["models"].append({"name": "model-table:latest", "id": "eeeeeeeeeeee", "size": "1 GB", "license_head": []})),
+        ("license の層を見分けられないモデル", lambda f: f["models"].append({"name": "model-y:latest", "id": "ffffffffffff", "size": "1 GB", "license_head": ["Some Custom Terms", "You may not"], "license_tail": ["x"], "license_lines": 40})),
+        ("license の層に、別の文書が続いているモデル", lambda f: f["models"].append({"name": "model-z:latest", "id": "999999999999", "size": "1 GB", "license_head": ["MIT License", "Permission is hereby granted, free of charge, to any person"], "license_tail": ["Additional Use Restrictions", "You may not"], "license_lines": 60})),
+        ("メタデータが3通りとも無いパッケージ", lambda f: add_pkg(f, pkg("pkg-none"))),
+        ("式が読めないパッケージ", lambda f: add_pkg(f, pkg("pkg-broken", expression="MIT AND"))),
+        ("式に、区分の表に無い名前があるパッケージ", lambda f: add_pkg(f, pkg("pkg-unknown-id", expression="MIT AND Foo-1.0"))),
+        ("License の文字列が表に無いパッケージ", lambda f: add_pkg(f, pkg("pkg-text", license="Custom License"))),
+        ("License が複数行（本文）のパッケージ", lambda f: add_pkg(f, pkg("pkg-fulltext", license="MIT License\n\nPermission is hereby granted"))),
+        ("分類子が表に無いパッケージ", lambda f: add_pkg(f, pkg("pkg-classifier", classifiers=["License :: OSI Approved :: BSD License"]))),
+        ("対応表の版と違うパッケージ", lambda f: add_pkg(f, pkg("pkg-pinned", version="2.1"))),
+        ("ロックと版が違うパッケージ", lambda f: f["images"][1]["probe"]["packages"].append(pkg("pkg-drift", version="1.1", expression="MIT")) or f["images"][1]["lock"].append({"name": "pkg-drift", "version": "1.0"})),
+        ("ロックにあるが、イメージに無いパッケージ", lambda f: f["images"][1]["lock"].append({"name": "pkg-missing", "version": "1.0"})),
+        ("対応表に無いリンク先", lambda f: f["images"][1]["probe"]["linked"].append({"package": "libunknown1", "version": "1", "files": ["libunknown.so.1"], "users": ["pkg-ok"]})),
+        ("解決できないリンク先", lambda f: f["images"][1]["probe"]["missing"].append("pkg-ok/x.so → libgone.so.1")),
+        ("対応表に無い同梱ライブラリ", lambda f: f["images"][1]["probe"]["bundled"].append({"owner": "pkg_ok.libs", "file": "libmystery-1234.so.1"})),
+        ("メタデータが無く、対応表にも無いツール", lambda f: f["tools"].append({"name": "tool-x", "version": "1.0", "expression": "", "license": "", "classifiers": [], "role": "検証用"})),
+        ("メタデータが無く、対応表の版と違うツール", lambda f: f["tools"].append({"name": "tool-table", "version": "9.9", "expression": "", "license": "", "classifiers": [], "role": "検証用"})),
+    ]
+    # 対応表から取れる場合は、数えられないこと（取れるものまで「要確認」にしていない）
+    fine = base_facts(known)
+    add_pkg(fine, pkg("pkg-pinned", version="2.0"))
+    fine["models"].append({"name": "model-table:latest", "id": "bbbbbbbbbbbb", "size": "1 GB", "license_head": []})
+    fine["tools"].append({"name": "tool-table", "version": "1.0", "expression": "", "license": "", "classifiers": [], "role": "検証用"})
+    r, counts, sec, text = generate(tmp, "fine", fine, known_path)
+    if r.returncode != 0 or counts.get("要確認") != 0:
+        problems.append("対応表から取れる入力で、要確認が %s 件（終了コード %d）" % (counts.get("要確認"), r.returncode))
+
+    for i, (label, mutate) in enumerate(cases):
+        facts = base_facts(known)
+        mutate(facts)
+        r, counts, sec, text = generate(tmp, "c%d" % i, facts, known_path)
+        head = text.split("## コンテナイメージ")[0]
+        if counts.get("要確認") != 1:
+            problems.append("%s：要確認の件数が %s（1 のはず）" % (label, counts.get("要確認")))
+        elif "## 要確認の部品" not in head or len(re.findall(r"^- .+：.+（.+）$", head.split("## 要確認の部品")[1], re.M)) != 1:
+            problems.append("%s：先頭の「要確認の部品」に、1件が載っていない" % label)
+        if counts.get("不適合") != 0:
+            problems.append("%s：不適合に数えられた（%s 件）" % (label, counts.get("不適合")))
+        if r.returncode != 1:
+            problems.append("%s：終了コードが %d（1 のはず）" % (label, r.returncode))
+        if not any(l.startswith("警告") and "要確認" in l for l in r.stderr.splitlines()):
+            problems.append("%s：警告が出ていない" % label)
+        no_blank(label, sec, problems)
+
+    # 全部を一度に入れても、件数が合う
+    facts = base_facts(known)
+    combined = [c for c in cases if c[1] not in (image_unknown, image_tag)]   # 同じイメージの名称とタグを変える2つは、同時に入れられない
+    for _, mutate in combined:
+        mutate(facts)
+    image_unknown(facts)
+    r, counts, sec, text = generate(tmp, "all", facts, known_path)
+    if counts.get("要確認") != len(combined) + 1:
+        problems.append("まとめて入れたとき：要確認の件数が %s（%d のはず）" % (counts.get("要確認"), len(combined) + 1))
+    no_blank("まとめて入れたとき", sec, problems)
+    if problems:
+        fail(*problems[:12])
+    print("取れない場合 %d 通りが、どれも1件ずつ「要確認」に数えられ、先頭に出る。ライセンスの欄が空の行は無い" % len(cases))
+
+
+try:
+    if sys.argv[1] == "check":
+        check(sys.argv[2], sys.argv[3], sys.argv[4:])
+    elif sys.argv[1] == "fake":
+        fake(sys.argv[2], sys.argv[3])
+    else:
+        fail("使い方の誤り")
+except SystemExit:
+    raise
+except Exception as e:
+    fail("検査の途中で失敗した: %s: %s" % (type(e).__name__, e))
+PY
+)"
+
+step7_check() {
+  local id="$1" title="$2" out
+  shift 2
+  if out="$(python3 -c "$STEP7_PY" "$@" 2>&1)"; then
+    ok "$id" "${title}（$(one_line "$out")）"
+  else
+    ng "$id" "$title" "$out"
+  fi
+}
+
+step7() {
+  local tmp out rc1 rc2 t1 t2 t3 t4 t5 t6 t7 t8 t9 t10 md
+  echo "== ステップ7：一覧生成（完了条件7） =="
+
+  t1="scripts/make-components.sh が components.md を生成する（リポジトリの components.md と同じ内容）"
+  t2="compose.yaml の全イメージが、名称・タグ・ダイジェスト・ライセンスつきで載っている"
+  t3="自作イメージごとに、ロックファイルの全パッケージが、名称・版・ライセンスつきで載っている"
+  t4="取得済みの全モデルが、名称・版（ID）・ライセンス・ファイルサイズつきで載っている"
+  t5="単体ツール（podman-compose など）が、名称・版・ライセンスつきで載っている"
+  t6="2章-6の条件に合わないライセンスを混ぜた検証用の入力で、警告が出る"
+  t7="ライセンスを判定できなかった部品が「要確認」として数えられ、件数が一覧の先頭に出る"
+  t8="同じ状態で2回生成して、内容が変わらない"
+  t9="リポジトリの components.md に、要確認と不適合が無い（ライセンスを取れなかった部品が無い）"
+  t10="自作イメージごとに、リンク先の実行時ライブラリと同梱ライブラリが、ライセンスつきで載っている。MPL-2.0 の部品に「無改変で使用」とある"
+
+  tmp="$(mktemp -d)"
+  STEP7_TMP="$tmp"
+  md="${tmp}/components.md"
+
+  if [ ! -x scripts/make-components.sh ]; then
+    for out in "7-1 $t1" "7-2 $t2" "7-3 $t3" "7-4 $t4" "7-5 $t5" "7-6 $t6" "7-7 $t7" "7-8 $t8" "7-9 $t9" "7-10 $t10"; do
+      ng "${out%% *}" "${out#* }" "scripts/make-components.sh が無い（または実行できない）"
+    done
+    rm -rf -- "$tmp"; STEP7_TMP=""
+    return
+  fi
+
+  # 7-1 検証用の出力先に生成する（リポジトリの components.md は書き換えない）。終了コード 2 は「作れなかった」。
+  #     できたものが、リポジトリの components.md と同じ内容であること（古い一覧が残っていない）。
+  out="$(scripts/make-components.sh --out "$md" 2>&1)"; rc1=$?
+  if [ "$rc1" -ge 2 ] || [ ! -s "$md" ]; then
+    ng 7-1 "$t1" "生成できなかった（終了コード ${rc1}）: $(printf '%s\n' "$out" | tail -n 3)"
+  elif [ ! -f components.md ]; then
+    ng 7-1 "$t1" "生成はできたが、リポジトリに components.md が無い（scripts/make-components.sh を実行する）"
+  elif ! cmp -s "$md" components.md; then
+    ng 7-1 "$t1" "生成はできたが、リポジトリの components.md と内容が違う（scripts/make-components.sh を実行して作り直す）"
+  else
+    ok 7-1 "${t1}（$(wc -l <"$md") 行）"
+  fi
+
+  if [ ! -s "$md" ]; then
+    for out in "7-2 $t2" "7-3 $t3" "7-4 $t4" "7-5 $t5"; do
+      ng "${out%% *}" "${out#* }" "一覧を生成できなかったので、確かめられない"
+    done
+  else
+    compose_service_table >"${tmp}/services.tsv"
+    # 7-2〜7-5 は、いま生成したもの（＝7-1 が通れば、リポジトリのものと同じ）を調べる
+    step7_check 7-2 "$t2" check 7-2 "$md" "${tmp}/services.tsv"
+    step7_check 7-3 "$t3" check 7-3 "$md" "${tmp}/services.tsv"
+    if podman exec ollama ollama list >"${tmp}/ollama-list.txt" 2>/dev/null; then
+      step7_check 7-4 "$t4" check 7-4 "$md" "${tmp}/ollama-list.txt"
+    else
+      ng 7-4 "$t4" "ollama コンテナで ollama list を実行できなかった"
+    fi
+    step7_check 7-5 "$t5" check 7-5 "$md" "$PODMAN_COMPOSE_VERSION"
+  fi
+
+  # 7-6・7-7 作りものの事実（--facts）と、検証用の行を足した対応表（--known）で、一覧を作らせる。
+  #          本物のイメージ・モデル・対応表は使わず、書き換えない。
+  step7_check 7-6 "$t6" fake 7-6 "$tmp"
+  step7_check 7-7 "$t7" fake 7-7 "$tmp"
+
+  # 7-8 もう1回生成して、1回目と同じ内容であること
+  if [ ! -s "$md" ]; then
+    ng 7-8 "$t8" "1回目を生成できなかった"
+  else
+    out="$(scripts/make-components.sh --out "${tmp}/components-2.md" 2>&1)"; rc2=$?
+    if [ "$rc2" -ge 2 ] || [ ! -s "${tmp}/components-2.md" ]; then
+      ng 7-8 "$t8" "2回目を生成できなかった（終了コード ${rc2}）"
+    elif cmp -s "$md" "${tmp}/components-2.md" && [ "$rc1" -eq "$rc2" ]; then
+      ok 7-8 "$t8"
+    else
+      ng 7-8 "$t8" "1回目と2回目で内容が違う: $(diff "$md" "${tmp}/components-2.md" | grep -c '^[<>]') 行"
+    fi
+  fi
+
+  # 7-9・7-10 は、指示書の 7-1〜7-8 に足した検査（docs/progress.md の表の33）。リポジトリの components.md を調べる。
+  if [ ! -f components.md ]; then
+    ng 7-9 "$t9" "リポジトリに components.md が無い"
+    ng 7-10 "$t10" "リポジトリに components.md が無い"
+  else
+    compose_service_table >"${tmp}/services.tsv"
+    step7_check 7-9 "$t9" check 7-9 components.md
+    step7_check 7-10 "$t10" check 7-10 components.md "${tmp}/services.tsv"
+  fi
+
+  rm -rf -- "$tmp"; STEP7_TMP=""
 }
 
 usage() {
