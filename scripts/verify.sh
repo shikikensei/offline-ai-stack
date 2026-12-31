@@ -15,7 +15,7 @@
 set -u
 source "$(dirname "${BASH_SOURCE[0]}")/lib/env.sh"
 
-IMPLEMENTED_STEPS=(step1 step2 step3 step4 step5)    # all で実行するステップ。ステップを実装したら足す
+IMPLEMENTED_STEPS=(step1 step2 step3 step4 step5 step6)    # all で実行するステップ。ステップを実装したら足す
 WEBUI_HOST_ADDR="127.0.0.1:3000"   # compose.yaml の open-webui の公開先
 COMPOSE_PROJECT="$(awk '$1 == "name:" { print $2; exit }' compose.yaml)"
 WEAVIATE_INTERNAL_URL="http://weaviate:8080"   # 内部ネットワーク上の Weaviate
@@ -2869,6 +2869,350 @@ step5() {
     "") ng 5-8 "$t8" "config.yaml に prompts.refusal_judge が無い" ;;
     *)  ng 5-8 "$t8" "config.yaml の prompts.refusal_judge（${prompt_path}）が、prompts/ の下を指していない" ;;
   esac
+}
+
+# ---- ステップ6の検査のうち、ホストの python3（標準ライブラリ）で行うもの ----
+# 成功したら補足を1行表示して終了コード0。失敗したら理由を表示して終了コード1。
+# 調べるのは、検証の外で流した全問の結果（eval/results/<run_id>/）。結果・モデル・登録済みのデータは読むだけ。
+#   select <既定の config.yaml の控え>   同じコードの版の3つ組（既定、LLM だけ差し替え、埋め込みだけ差し替え）を探し、
+#                                       run_id を「既定 LLM 埋め込み」の順に1行で表示する（6-2）
+#   6-1 <既定> <LLM> <埋め込み> <ollama list の控え>
+#   6-2 <既定の config.yaml の控え>      select と同じ判定をして、補足を表示する
+#   6-3 <既定> <LLM> <埋め込み>
+#   6-4 <既定> <LLM> <埋め込み>
+STEP6_PY="$(cat <<'PY'
+import csv, datetime, glob, json, os, re, sys
+
+QUESTIONS = "eval/questions.jsonl"
+RESULTS = "eval/results"
+WORK = "work"
+PAGES_NAME = "pages.jsonl"
+DOC_PREFIXES = ("docs/",)      # 「未コミットの変更ファイル」から除く文書（指示書13.4 の 6-3）
+DOC_FILES = ("README.md",)
+CONFIG_FILE = "config.yaml"
+UNKNOWN = "不明"
+KINDS = ("既定", "LLM だけ差し替え", "埋め込みだけ差し替え")
+
+
+class Fail(Exception):
+    pass
+
+
+def config_value(path, section, key):
+    """config.yaml の「節.キー」の値（scripts/lib/env.sh の cfg_get と同じ読み方。2階層まで）。"""
+    try:
+        with open(path, encoding="utf-8") as f:
+            lines = f.read().split("\n")
+    except OSError as e:
+        raise Fail("既定の config.yaml を読めなかった: %s" % e)
+    current = None
+    for line in lines:
+        m = re.match(r"([^ #][^:]*):", line)
+        if m:
+            current = m.group(1)
+            continue
+        m = re.match(r"\s+%s:[ ]*(.*)$" % re.escape(key), line)
+        if current == section and m:
+            value = re.sub(r"[ ]+#.*$", "", m.group(1)).strip()
+            value = re.sub(r"^[\"']|[\"']$", "", value)
+            if value:
+                return value
+    raise Fail("既定の config.yaml に %s.%s が無い" % (section, key))
+
+
+def question_count():
+    try:
+        with open(QUESTIONS, encoding="utf-8") as f:
+            count = sum(1 for raw in f if raw.strip())
+    except OSError as e:
+        raise Fail("評価セット（%s）を読めなかった: %s（人が配置する）" % (QUESTIONS, e))
+    if not count:
+        raise Fail("評価セット（%s）が空" % QUESTIONS)
+    return count
+
+
+def load_scores(run_id):
+    path = os.path.join(RESULTS, run_id, "scores.json")
+    try:
+        with open(path, encoding="utf-8") as f:
+            scores = json.load(f)
+    except (OSError, ValueError) as e:
+        raise Fail("%s を読めなかった: %s" % (path, e))
+    if not isinstance(scores, dict):
+        raise Fail("%s が、JSON のオブジェクトではない" % path)
+    return scores
+
+
+def models(scores):
+    """（LLM, 埋め込みモデル）。読めなければ None。"""
+    config = scores.get("config")
+    try:
+        llm, emb = config["llm"]["model"], config["embedding"]["model"]
+    except (KeyError, TypeError):
+        return None
+    if not all(isinstance(v, str) and v for v in (llm, emb)):
+        return None
+    return llm, emb
+
+
+def full_results():
+    """完了済みの全問の結果を、古い順に（run_id, scores）で返す。途中の実行（. で始まる）と絞った実行は入れない。"""
+    try:
+        names = sorted(os.listdir(RESULTS))
+    except OSError:
+        return []
+    found = []
+    for name in names:
+        if name.startswith(".") or not os.path.isdir(os.path.join(RESULTS, name)):
+            continue
+        try:
+            scores = load_scores(name)
+        except Fail:
+            continue
+        if scores.get("scope") == "full" and scores.get("run_id") == name:
+            found.append((name, scores))
+    return found
+
+
+def commit_of(scores):
+    code = scores.get("code")
+    commit = code.get("commit") if isinstance(code, dict) else None
+    return commit if isinstance(commit, str) and commit and commit != UNKNOWN else None
+
+
+def select(default_config):
+    """同じコードの版の3つ組を探す。戻り値は（[既定, LLM, 埋め込み] の run_id, 補足）。無ければ Fail。"""
+    default = (config_value(default_config, "llm", "model"), config_value(default_config, "embedding", "model"))
+    results = full_results()
+    if not results:
+        raise Fail("全問を流した結果が eval/results/ に無い（既定・LLM だけ差し替え・埋め込みだけ差し替えの3つの構成で、"
+                   "scripts/eval.sh run を実行する。時間がかかるので、検証の外で行う）")
+    groups = {}     # コミット → 種類 → その種類でいちばん新しい run_id
+    newest = {}     # コミット → そのコミットでいちばん新しい run_id
+    for run_id, scores in results:
+        commit, pair = commit_of(scores), models(scores)
+        if commit is None or pair is None:
+            continue
+        newest[commit] = run_id
+        if pair == default:
+            kind = KINDS[0]
+        elif pair[0] != default[0] and pair[1] == default[1]:
+            kind = KINDS[1]
+        elif pair[0] == default[0] and pair[1] != default[1]:
+            kind = KINDS[2]
+        else:
+            continue   # 2つを同時に替えた構成は、どれにも数えない
+        groups.setdefault(commit, {})[kind] = run_id
+    for commit in sorted(newest, key=lambda c: newest[c], reverse=True):
+        kinds = groups.get(commit, {})
+        if all(k in kinds for k in KINDS):
+            return [kinds[k] for k in KINDS], commit
+    if not newest:
+        raise Fail("全問の結果に、コードの版（code.commit）と実行時設定のモデル名を読めるものが無い")
+    latest = max(newest, key=lambda c: newest[c])
+    have = groups.get(latest, {})
+    missing = [k for k in KINDS if k not in have]
+    raise Fail("同じコードの版で全問を流した結果が、3つそろっていない。いちばん新しい結果のコードの版（%s）で足りないもの：%s"
+               "（既定は %s と %s。あるもの：%s）"
+               % (latest[:7], "、".join(missing), default[0], default[1],
+                  "、".join("%s＝%s" % (k, v) for k, v in have.items()) or "無し"))
+
+
+def without(config, section, key):
+    """config から、節.キー の1項目だけを除いた写し。"""
+    copy = json.loads(json.dumps(config))
+    if isinstance(copy.get(section), dict):
+        copy[section].pop(key, None)
+    return copy
+
+
+def cmd_6_2(default_config):
+    run_ids, commit = select(default_config)
+    loaded = [load_scores(r) for r in run_ids]
+    want = question_count()
+    problems = []
+    for kind, run_id, scores in zip(KINDS, run_ids, loaded):
+        if scores.get("question_count") != want:
+            problems.append("%s（%s）の問数（%s）が、評価セットの問数（%d）と違う" % (kind, run_id, scores.get("question_count"), want))
+        path = os.path.join(RESULTS, run_id, "per_question.csv")
+        try:
+            with open(path, encoding="utf-8", newline="") as f:
+                rows = sum(1 for _ in csv.DictReader(f))
+        except (OSError, csv.Error) as e:
+            problems.append("%s を読めなかった: %s" % (path, e))
+            continue
+        if rows != want:
+            problems.append("%s（%s）の per_question.csv の行数（%d）が、評価セットの問数（%d）と違う" % (kind, run_id, rows, want))
+    base = loaded[0].get("config")
+    judge = base.get("eval") if isinstance(base, dict) else None
+    if not isinstance(judge, dict) or not judge:
+        problems.append("既定（%s）の config に、採点役の設定（eval）が無い" % run_ids[0])
+    for kind, run_id, scores, (section, key) in zip(KINDS[1:], run_ids[1:], loaded[1:],
+                                                    (("llm", "model"), ("embedding", "model"))):
+        config = scores.get("config")
+        if not isinstance(config, dict):
+            problems.append("%s（%s）に config が無い" % (kind, run_id))
+            continue
+        if config.get("eval") != judge:
+            problems.append("%s（%s）の採点役の設定（config.eval）が、既定の結果と違う（採点役が違う結果どうしは比べられない）" % (kind, run_id))
+        if without(config, section, key) != without(base, section, key):
+            problems.append("%s（%s）の実行時設定が、%s.%s のほかにも既定の結果と違う" % (kind, run_id, section, key))
+    shown = "、".join("%s＝%s（%s、%s）" % (kind, run_id, *models(scores))
+                     for kind, run_id, scores in zip(KINDS, run_ids, loaded))
+    return problems, "コードの版 %s で、全問（%d 問）の結果が3つ：%s。採点役の設定は3つとも同じ" % (commit[:7], want, shown)
+
+
+def cmd_6_1(run_a, run_b, run_c, list_path):
+    try:
+        with open(list_path, encoding="utf-8") as f:
+            names = {line.split()[0] for line in f.read().split("\n")[1:] if line.split()}
+    except OSError as e:
+        raise Fail("ollama list の出力を読めなかった: %s" % e)
+    if not names:
+        raise Fail("ollama list にモデルが1つも無い（ollama が起動しているか確かめる）")
+    wanted = (("LLM", models(load_scores(run_b))[0]), ("埋め込みモデル", models(load_scores(run_c))[1]))
+    problems = []
+    for label, model in wanted:
+        if model not in names and model + ":latest" not in names:
+            problems.append("差し替え先の%s（%s）が、ollama list に無い" % (label, model))
+    return problems, "差し替え先の LLM（%s）と埋め込みモデル（%s）が、ollama list にある" % (wanted[0][1], wanted[1][1])
+
+
+def is_doc(path):
+    return path in DOC_FILES or any(path.startswith(prefix) for prefix in DOC_PREFIXES)
+
+
+def cmd_6_3(run_a, run_b, run_c):
+    problems = []
+    for kind, run_id, want in zip(KINDS, (run_a, run_b, run_c), ([], [CONFIG_FILE], [CONFIG_FILE])):
+        code = load_scores(run_id).get("code")
+        dirty = code.get("dirty_files") if isinstance(code, dict) else None
+        if not isinstance(dirty, list) or any(not isinstance(p, str) for p in dirty):
+            problems.append("%s（%s）の「未コミットの変更ファイル」が一覧ではない（%s）。git の履歴がある環境で流した結果が要る"
+                            % (kind, run_id, json.dumps(dirty, ensure_ascii=False)))
+            continue
+        rest = sorted(p for p in dirty if not is_doc(p))
+        if rest != want:
+            problems.append("%s（%s）の「未コミットの変更ファイル」から文書を除くと、%s が残る（%s のはず）"
+                            % (kind, run_id, "、".join(rest) or "何も無い状態", "、".join(want) or "何も無い"))
+    return problems, "文書（docs/、README.md）を除くと、既定では何も残らず、差し替えた2つでは %s だけが残る" % CONFIG_FILE
+
+
+def cmd_6_4(run_a, run_b, run_c):
+    starts = []
+    for run_id in (run_a, run_b, run_c):
+        value = load_scores(run_id).get("started_at")
+        try:
+            moment = datetime.datetime.fromisoformat(value)
+        except (TypeError, ValueError):
+            raise Fail("%s の started_at を、日時として読めない" % run_id)
+        if moment.tzinfo is None:
+            raise Fail("%s の started_at に、時差が付いていない" % run_id)
+        starts.append((moment.timestamp(), run_id))
+    first, first_id = min(starts)
+    paths = sorted(glob.glob(os.path.join(WORK, "*", "*", PAGES_NAME)))
+    if not paths:
+        raise Fail("中間ファイル（%s/<project_id>/<doc_id>/%s）が1つも無い" % (WORK, PAGES_NAME))
+    problems = []
+    for path in paths:
+        if os.path.getmtime(path) >= first:
+            problems.append("%s が、3つのうち最初の実行（%s）より後に書き換えられている（抽出をやり直している）" % (path, first_id))
+    newest = max(os.path.getmtime(p) for p in paths)
+    stamp = datetime.datetime.fromtimestamp(newest).astimezone().isoformat(timespec="seconds")
+    return problems, "中間ファイル %d 個は、どれも3つのうち最初の実行（%s）より前のまま（いちばん新しい更新は %s）" % (len(paths), first_id, stamp)
+
+
+def main():
+    cmd, args = sys.argv[1], sys.argv[2:]
+    try:
+        if cmd == "select":
+            run_ids, _ = select(*args)
+            print(" ".join(run_ids))
+            return 0
+        table = {"6-1": cmd_6_1, "6-2": cmd_6_2, "6-3": cmd_6_3, "6-4": cmd_6_4}
+        problems, detail = table[cmd](*args)
+    except Fail as e:
+        print(e)
+        return 1
+    except Exception as e:
+        print("検査を実行できなかった: %s: %s" % (type(e).__name__, e))
+        return 1
+    if problems:
+        print("\n".join(list(dict.fromkeys(problems))[:8]))
+        return 1
+    print(detail)
+    return 0
+
+
+sys.exit(main())
+PY
+)"
+
+# ステップ6の検査を1件実行して、○× を表示する。
+#   $1 ID  $2 確かめたこと  $3 以降は STEP6_PY に渡す引数
+step6_check() {
+  local id="$1" title="$2" out
+  shift 2
+  if out="$(python3 -c "$STEP6_PY" "$id" "$@" 2>/dev/null)"; then
+    ok "$id" "${title}（$(one_line "$out")）"
+  else
+    ng "$id" "$title" "$out"
+  fi
+}
+
+step6() {
+  local t1 t2 t3 t4 t5 tmp default_config triple run_a run_b run_c
+  echo "== ステップ6：差し替え確認（完了条件5） =="
+
+  t1="差し替え先の LLM と埋め込みモデルが取得済み"
+  t2="同じコードの版で全問を流した結果が3つある（既定、LLM だけ差し替え、埋め込みだけ差し替え）。実行時設定が、その構成のモデル名になっている"
+  t3="3つの結果の「未コミットの変更ファイル」から文書を除くと、既定では何も残らず、差し替えた2つでは config.yaml だけが残る"
+  t4="埋め込みモデルを差し替えた前後で、中間ファイル（pages.jsonl）が作り直されていない"
+  t5="config.yaml に未コミットの変更が無い（既定に戻してある）"
+
+  tmp="$(mktemp -d)"
+
+  # 既定の構成のモデル名は、コミット済みの config.yaml から読む（作業中の config.yaml が差し替えたままでも、取り違えない）。
+  # git の履歴が無い環境では、いまの config.yaml を読む。
+  default_config="${tmp}/config.default.yaml"
+  if ! has_git_history || ! git show HEAD:config.yaml >"$default_config" 2>/dev/null; then
+    cp config.yaml "$default_config"
+  fi
+
+  # 6-2 同じコードの版で全問を流した結果が3つある。3つは、検証の外で流したもの（時間がかかるため）。
+  #     既定＝2つのモデル名が既定と同じ。LLM だけ＝llm.model だけが違う。埋め込みだけ＝embedding.model だけが違う。
+  #     問数が評価セットと同じこと、採点役の設定が3つとも同じこと、差し替えた2つは、その1項目のほかの実行時設定が
+  #     既定の結果と同じことも確かめる。6-1・6-3・6-4 は、ここで選んだ3つを調べる。
+  if ! triple="$(python3 -c "$STEP6_PY" select "$default_config" 2>&1)"; then
+    ng 6-1 "$t1" "$triple"
+    ng 6-2 "$t2" "$triple"
+    ng 6-3 "$t3" "$triple"
+    ng 6-4 "$t4" "$triple"
+  else
+    read -r run_a run_b run_c <<<"$triple"
+    # 6-1 差し替え先の LLM と埋め込みモデルが取得済み（名前は、選んだ結果の実行時設定から読む）
+    if podman exec ollama ollama list >"${tmp}/ollama-list.txt" 2>/dev/null; then
+      step6_check 6-1 "$t1" "$run_a" "$run_b" "$run_c" "${tmp}/ollama-list.txt"
+    else
+      ng 6-1 "$t1" "ollama コンテナで ollama list を実行できなかった（podman compose up -d で起動しているか確かめる）"
+    fi
+    step6_check 6-2 "$t2" "$default_config"
+    # 6-3 未コミットの変更ファイルから文書（docs/、README.md）を除く。「不明」（git の履歴が無い環境で流した結果）は ×
+    step6_check 6-3 "$t3" "$run_a" "$run_b" "$run_c"
+    # 6-4 中間ファイルの更新時刻が、3つのうち最初の実行の開始より前（抽出をやり直していない）
+    step6_check 6-4 "$t4" "$run_a" "$run_b" "$run_c"
+  fi
+
+  # 6-5 config.yaml に未コミットの変更が無い（ステージ済みの変更も含む）
+  if ! has_git_history; then
+    ng 6-5 "$t5" "git の履歴が無いので、確かめられない"
+  elif git diff --quiet HEAD -- config.yaml 2>/dev/null; then
+    ok 6-5 "$t5"
+  else
+    ng 6-5 "$t5" "config.yaml が、コミット済みの内容と違う（git diff -- config.yaml で確かめ、既定に戻す。埋め込みモデルを戻したときは scripts/ingest.sh load もやり直す）"
+  fi
+
+  rm -rf -- "$tmp"
 }
 
 usage() {

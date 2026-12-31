@@ -189,6 +189,44 @@ scripts/verify.sh step5
 - 結果は git に入れない（`.gitignore` で除いてある）。
 - 点数の読み方の注意と、評価で分かった弱点は `docs/既知の制限.md` に書いてある。点数を見る前に読む。
 
+## モデルの差し替え
+
+LLM と埋め込みモデルは、`config.yaml` の変更だけで差し替える（コード、`compose.yaml`、イメージは変えない）。差し替えたら評価を流し直して、前と後を比べる。
+
+```bash
+# 0. 前の構成で全問を流しておく（比べる相手。作業ツリーに未コミットの変更が無い状態で）
+scripts/eval.sh run
+
+# 1. config.yaml を書き換える。1回に替えるのは1つだけにする（何が効いたかを分けるため）
+#      LLM          → llm.model
+#      埋め込みモデル → embedding.model
+#    採点役（eval.judge_llm_model、eval.judge_embedding_model）は変えない。
+
+# 2. モデルが未取得なら取得する（開発機だけ。外部へ通信する。config.yaml にある2つのモデルを取得する）
+scripts/pull-models.sh
+podman exec ollama ollama list                       # 取得できたか
+podman exec ollama ollama show --license <モデル名>   # ライセンス（指示書2章-6 に合うか）
+
+# 3. 埋め込みモデルを替えたときだけ：登録をやり直す（抽出はやり直さない）
+scripts/ingest.sh load
+
+# 4. rag-api に設定を読み直させる（処理中の質問が無いことを確かめてから）
+podman restart rag-api
+
+# 5. 動作確認（2問）のあと、全問を流す
+scripts/eval.sh run --limit 2
+scripts/eval.sh run
+```
+
+- **順序を守る**：埋め込みモデルを替えたら、必ず 3（登録のやり直し）→ 4（再起動）の順に行う。`scores.json` とトレースに残る `embedding.model` は、`rag-api` が起動時に読んだ設定の値で、登録済みのチャンクがそのモデルで埋め込まれたかまでは記録されない。次元が同じモデルどうしだと、登録をやり直し忘れても検索はエラーにならず、意味のない結果が返る。
+- **文脈長**：`llm.context_length` は変えない。変えるときは `compose.yaml` の `OLLAMA_CONTEXT_LENGTH` も同じ値にする必要があり、`config.yaml` だけの差し替えではなくなる。
+- **次元の違う埋め込みモデル**：コレクション `Chunk` は、いま入っているベクトルの次元（`scripts/ingest.sh load` の出力に出る）で作られている。次元の違うモデルに替えると、`scripts/ingest.sh load` は登録の段で失敗し、その文書のチャンクが無い状態で止まる見込み（文書ごとに「既存を消す → 入れる」の順で動くため。ver0 では試していない。設定を戻して `scripts/ingest.sh load` をやり直せば戻る）。次元の違うモデルを使うには、コレクションの作り直しが要る。ver0 では手順を用意していない。取得したモデルの次元は、`podman exec ollama ollama show <モデル名>` の embedding length で、登録の前に確かめる。
+- **入力の上限**：埋め込みモデルの入力の上限がチャンク（`chunk.size` 字）より短いと、`scripts/ingest.sh load` は失敗する（黙って切り詰めない）。
+- **比べ方**：`eval/results/<日時>-full/scores.json` どうしを比べる。`config` にその実行のモデル名、`code.commit` にコードの版、`code.dirty_files` に未コミットの変更（差し替えた実行では `config.yaml`）が残る。採点役は差し替えても変わらないので、LLM を替えた結果は「採点役と回答役が違う」構成になる。回答の関連性は、同じ構成でも実行のたびに揺れる。読み方の目安は `docs/既知の制限.md` の1章。
+- **戻し方**：`config.yaml` を元に戻し（`git diff -- config.yaml` が空になること）、埋め込みモデルを替えていたら `scripts/ingest.sh load` をやり直し、`podman restart rag-api` を実行する。そのあと `scripts/verify.sh all` を通す。取得したモデルは `models/` に残る（消すときは `podman exec ollama ollama rm <モデル名>`）。
+- 差し替えたままの状態では、`scripts/verify.sh` を実行しない（6-5 が × になる。ほかの検査も、既定の構成を前提にしている）。
+- 確認：`scripts/verify.sh step6` は、同じコードの版で流した3つの結果（既定、LLM だけ差し替え、埋め込みだけ差し替え）があること、差し替えた実行の未コミットの変更が `config.yaml` だけだったこと、中間ファイルが作り直されていないこと、`config.yaml` が既定に戻っていることを調べる。3つを流す前に、それまでの変更をコミットしておく。
+
 ## 依存の版の決め方
 
 自作イメージ（`rag-api`、`ingest`、`eval`）の Python パッケージは、`images/<名前>/requirements.in` に直接使うものを書き、`scripts/lock.sh` でロックファイル（`requirements.lock`。ハッシュつき）を作る。
