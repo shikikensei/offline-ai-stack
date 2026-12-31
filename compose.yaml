@@ -129,6 +129,34 @@ services:
     networks:
       - rag-internal
 
+  eval:
+    # 自作。評価バッチ（評価セットを rag-api に流し、RAGAS と自前の指標で採点する）。都度実行で、podman compose up -d では起動しない（profiles）。
+    #   実行: scripts/eval.sh run（全問）／ scripts/eval.sh run --limit 2（絞った実行）
+    #   ビルド（開発機だけ。外部への通信が要る）: podman compose --profile batch build eval
+    # 質問は、ブラウザと同じ rag-api の口に送る。検索結果と回答は、応答の trace_id でトレースから読む。
+    build:
+      context: .
+      dockerfile: images/eval/Containerfile
+    image: localhost/offline-ai-stack/eval:ver0
+    profiles:
+      - batch
+    environment:
+      # RAGAS の利用統計の送信を止める（ragas は、この値が true のときだけ送らない）
+      RAGAS_DO_NOT_TRACK: "true"
+      # 結果のディレクトリ名（日時）を日本時間にする（rag-api のトレースと同じ）
+      TZ: Asia/Tokyo
+    volumes:
+      - ./config.yaml:/app/config.yaml:ro
+      - ./prompts:/app/prompts:ro
+      # 評価セット（人が配置する。読むだけ）
+      - ./eval/questions.jsonl:/eval/questions.jsonl:ro
+      # 結果の置き場（書き込む）。scripts/eval.sh が、無ければ作る
+      - ./eval/results:/eval/results
+      # トレース（読むだけ。書くのは rag-api）。コンテナの中の場所は ragstack/trace.py と合わせる
+      - ./traces:/traces:ro
+    networks:
+      - rag-internal
+
 networks:
   rag-internal:
     internal: true

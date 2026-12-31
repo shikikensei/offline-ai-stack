@@ -1,0 +1,9 @@
+# eval イメージの依存（コードが直接 import するものだけを書く）。
+# 間接依存を含む全パッケージの版とハッシュは requirements.lock に固定する。
+# このファイルを変えたら scripts/lock.sh を実行し、ライセンスと既知の勧告を確かめる（指示書2章-6）。
+# 版は、公開から2週間以上たったもののうち最新を書く（scripts/lock.sh の冒頭を参照）。
+# rag-api の呼び出しは標準ライブラリ（urllib）で書いているので、HTTP クライアントは足していない。
+
+ragas==0.4.4             # RAGAS の4指標（忠実性、文脈の適合率・再現率、回答の関連性）
+openai==3.72.0           # 採点役（Ollama の OpenAI 互換の口）を呼ぶクライアント。ragas の必須の依存でもある
+PyYAML==6.0.5            # config.yaml の読み込み（rag-api・ingest と同じ版）

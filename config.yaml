@@ -16,8 +16,19 @@ chunk:
 prompts:
   system: prompts/system.ja.md   # 日本語。回答言語、出典の付け方、「分からない」と答える条件を書く
   user: prompts/user.ja.md       # 資料と質問を並べる枠（{{資料}} と {{質問}} が置き換わる）
+  refusal_judge: prompts/refusal-judge.ja.md   # 評価用。「分からない」と答えたかどうかの判定（{{質問}} と {{回答}} が置き換わる）
 api:
   model_id: local-rag            # Open WebUI のモデル一覧に出る名前（rag-api が GET /v1/models で返す id）
+eval:                       # 評価（scripts/eval.sh）。回答の側の設定は、上の llm・embedding・retrieval をそのまま使う
+  rag_api_url: http://rag-api:8000   # 質問の送り先（内部ネットワーク上の名前）。Open WebUI と同じ口を通す
+  request_timeout_sec: 1800          # 1問の回答を待つ上限（秒）。応答が止まったままになった場合の歯止め
+  judge_llm_model: gemma4:12b        # 採点役の LLM。llm.model とは別に持つ（回答の側だけを差し替えても、採点役が替わらないように）
+  judge_embedding_model: bge-m3      # 採点役の埋め込みモデル（回答の関連性の計算に使う）
+  judge_reasoning_effort: none       # 採点役の思考。none＝止める。default＝モデルの既定のまま。low・medium・high も書ける
+  judge_max_tokens: 1024             # 採点役の出力の上限（トークン）。思考を止めない場合は、思考のぶんも入るので増やす
+  judge_seed: 1                      # 採点役の乱数の種（同じ入力に同じ点を付けるため）
+  judge_max_retries: 2               # 採点役の出力を解析できなかったときに、やり直す回数（この回数でも駄目なら「採点不能」）
+  judge_timeout_sec: 900             # 採点役の1回の呼び出しを待つ上限（秒）
 projects:                   # 検索先の解決に使う台帳
   - id: common
     weaviate_url: http://weaviate:8080

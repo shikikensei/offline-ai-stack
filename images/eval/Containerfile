@@ -1,0 +1,30 @@
+# eval（評価バッチ。都度実行）のイメージ。評価セットを rag-api に流し、RAGAS と自前の指標で採点する。
+#
+# - 土台のイメージは、タグとダイジェストで固定する（指示書2章-8。scripts/verify.sh の 0-4 が確かめる）。rag-api・ingest と同じもの。
+# - 依存は requirements.lock から、ハッシュを照合して入れる。wheel だけを使い、ソースからのビルドはしない。
+# - 実行時には何も取得しない（pip も実行しない）。
+# - 設定（config.yaml）、プロンプト（prompts/）、評価セット、トレース、結果の置き場はイメージに入れない。compose.yaml でマウントする。
+#
+# ビルド（開発機だけ。外部への通信が要る）:
+#   podman compose --profile batch build eval
+# ビルドの context はリポジトリの直下（compose.yaml の build: を参照）。送るファイルは .containerignore で絞っている。
+
+FROM docker.io/library/python:3.12.16-slim-bookworm@sha256:44cf1793efa7c7a476bb0f2cff81443f4a072c90c1cb127e2924933daa3e8c64
+
+# .pyc を書かない。出力をためずに、すぐ表示する。
+# RAGAS の利用統計の送信を止める（compose.yaml にも同じ値を書いている。compose を通さずに起動しても送らないように、ここにも置く）。
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    RAGAS_DO_NOT_TRACK=true
+
+WORKDIR /app
+
+COPY images/eval/requirements.lock /tmp/requirements.lock
+RUN pip install --no-cache-dir --disable-pip-version-check \
+      --require-hashes --no-deps --only-binary :all: \
+      -r /tmp/requirements.lock \
+ && rm /tmp/requirements.lock
+
+COPY ragstack/ /app/ragstack/
+
+ENTRYPOINT ["python", "-m", "ragstack.eval"]

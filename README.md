@@ -16,12 +16,13 @@
 | `corpus/manifest.yaml` | 題材の一覧（PDF本体は含まない） |
 | `eval/questions.jsonl` | 評価セット（20問） |
 | `eval/questions-review.md` | 評価セットの確認用一覧 |
-| `compose.yaml` | サービス定義（常駐：ollama / weaviate / rag-api / open-webui、都度実行：ingest） |
+| `compose.yaml` | サービス定義（常駐：ollama / weaviate / rag-api / open-webui、都度実行：ingest / eval） |
 | `config.yaml` | モデル、検索パラメータ、接続先などの設定 |
-| `ragstack/` | 自作コード（設定の読み込み、接続先の解決、取り込み、質問応答の API、トレース） |
-| `prompts/` | LLM への指示文（日本語）。システムプロンプトと、資料と質問を並べる枠 |
+| `ragstack/` | 自作コード（設定の読み込み、接続先の解決、取り込み、質問応答の API、トレース、評価） |
+| `prompts/` | LLM への指示文（日本語）。システムプロンプト、資料と質問を並べる枠、評価用の「分からない」の判定 |
 | `images/` | 自作イメージのビルド定義と、依存のロックファイル |
-| `scripts/` | ホスト準備、起動、モデル取得、取り込み、トレースの表示、検証のスクリプト |
+| `scripts/` | ホスト準備、起動、モデル取得、取り込み、トレースの表示、評価、検証のスクリプト |
+| `docs/既知の制限.md` | 分かっている制限と、評価で失敗した質問の記録（ver1.x の課題） |
 | `docs/progress.md` | 進捗メモ（いまの状態、人に決めてほしいこと、手順書に書く項目、周回の記録） |
 
 ## 起動方法
@@ -146,13 +147,55 @@ scripts/verify.sh step4
 - 質問、題材の本文、回答がそのまま入っている。git には入れない（`.gitignore` で除いてある）。人に渡すときは、中身を確かめる。
 - `traces/` に書き込めないと、`rag-api` は起動せずに終わる（`podman logs rag-api` の最後の行に理由が出る）。動いている途中で書けなくなったとき（空き容量が無い、など）は、回答は返し、`podman logs rag-api` に「トレースを書けなかった」の行が出る。
 
+## 評価
+
+評価セット（`eval/questions.jsonl`。20 問）を `rag-api` に流し、回答と検索結果を採点して、点数をファイルに出す。設定やモデルを変える前と後で実行し、点数を比べるためのもの。
+
+```bash
+# 0. eval のイメージを作る（初回と、ragstack/ か images/eval/ を変えたとき。外部へ通信する）
+podman compose --profile batch build eval
+
+# 1. 動作確認：2問だけ流す（1分ほど）
+scripts/eval.sh run --limit 2
+
+# 2. 全問を流す（実測で約 9 分。GPU をほかのアプリと取り合っていると、数倍かかることがある）
+scripts/eval.sh run
+
+# 3. 確認（すべて ○ なら終了コード0。2問の評価を実行するので、1分ほどかかる。全問の結果が無いと 5-2〜5-6 が × になる）
+scripts/verify.sh step5
+```
+
+- 質問は、ブラウザ（Open WebUI）と同じ `rag-api` の口に送る。評価専用の経路は無い。題材を取り込み、サービスが起動している状態で実行する。
+- 結果は `eval/results/<日時>-full/` にできる。絞った実行（`--limit N`、`--ids ID…`）は `<日時>-subset/` になり、`scores.json` の `scope` も `subset` になる。前後を比べるのは、`-full` どうし。
+  - `scores.json`：集計。指標ごとの平均と件数、種類別（`by_type`）・タグ別（`by_tag`）の集計、実行時設定（`config`）、コードの版（`code.commit`）、未コミットの変更があったファイルの一覧（`code.dirty_files`）、流した問数。
+  - `per_question.csv`：1問1行。問の ID、種類、タグ、`trace_id`、指標ごとの点数、実行時設定。回答と拾ったチャンクは入っていない。`scripts/trace.sh show <trace_id>` で読む。
+- 指標は6つ。どれも 0〜1 で、大きいほど良い。
+
+  | 名前 | 意味 | 対象 |
+  |---|---|---|
+  | `faithfulness` | 忠実性：回答の内容が、拾ったチャンクに書いてあるか（RAGAS） | 答えのある 16 問 |
+  | `context_precision` | 文脈の適合率：拾ったチャンクのうち、正解に役立つものが上位にあるか（RAGAS） | 同上 |
+  | `context_recall` | 文脈の再現率：正解の内容が、拾ったチャンクに含まれているか（RAGAS） | 同上 |
+  | `answer_relevancy` | 回答の関連性：回答が、質問に答える内容になっているか（RAGAS） | 同上 |
+  | `source_match` | 出典一致率：正解の根拠のページのうち、拾ったチャンクに含まれていた割合 | 同上 |
+  | `refusal_accuracy` | 「分からない」正答率：答えの無い質問に、答えを作らなかった割合 | 答えの無い 4 問 |
+
+- 点数の欄には、数のほかに「採点不能」と「対象外」が入る。**採点不能**は、採点しようとしたが点が出なかった問（採点役の出力を読めなかった、回答が失敗していた）。0 点としては数えず、平均にも入れない。**対象外**は、その指標を当てない問（答えの無い質問に対する RAGAS の4指標、など）。`scores.json` には、指標ごとに `scored`（採点した数）・`unscorable`（採点不能）・`not_applicable`（対象外）が出る。採点不能が多い指標の平均は、当てにしない。
+- 採点役は、このPCの中の LLM（`config.yaml` の `eval.judge_llm_model`）。いまは、回答に使うモデルと同じもの（自分の回答に甘い点が付く可能性がある）。**点数の絶対値は当てにしない**。同じ評価セット・同じ採点役で、前と後を比べるために使う。回答の側のモデル（`llm.model`）を差し替えても、採点役は `eval:` の値のまま変わらない。採点役を替えたら、前の結果とは比べられない。
+- 採点役は、思考を止めて呼んでいる（`eval.judge_reasoning_effort: none`）。思考ありのままだと、出力の上限を思考が使い切って、採点結果を読めなくなる。
+- 評価で送った質問も、トレースに1行ずつ残る。利用者の欄が `eval:<結果のディレクトリ名>` になるので、ブラウザからの質問（英数字の ID）や検証の質問（`verify-…`）と見分けられる。
+- 途中で止めた実行（Ctrl+C など）は、`eval/results/.running-<日時>-…/` が残る。結果としては扱われない（`scores.json` が無い）。消してよい。トレースの行は残る（利用者の欄の名前に当たる結果のディレクトリが無いものが、止めた実行のもの）。
+- 外部へは何も送らない。`eval` のコンテナは内部専用のネットワークにだけつながり、RAGAS の利用統計の送信は止めてある（`RAGAS_DO_NOT_TRACK`）。
+- 結果は git に入れない（`.gitignore` で除いてある）。
+- 点数の読み方の注意と、評価で分かった弱点は `docs/既知の制限.md` に書いてある。点数を見る前に読む。
+
 ## 依存の版の決め方
 
-自作イメージ（`rag-api`、`ingest`）の Python パッケージは、`images/<名前>/requirements.in` に直接使うものを書き、`scripts/lock.sh` でロックファイル（`requirements.lock`。ハッシュつき）を作る。
+自作イメージ（`rag-api`、`ingest`、`eval`）の Python パッケージは、`images/<名前>/requirements.in` に直接使うものを書き、`scripts/lock.sh` でロックファイル（`requirements.lock`。ハッシュつき）を作る。
 
 - 版は、**公開から2週間以上たったもののうち、一番新しいもの**にする（出たばかりの版は、不具合や差し替えが見つかる前なので避ける）。`scripts/lock.sh` が、実行した時点の14日前を基準にして選ぶ。
-- 例外は、勧告（脆弱性の報告）の修正版。公開から2週間たっていなくても使う。`scripts/lock.sh` の `EXCEPTIONS` に、勧告の番号と期限を添えて1行ずつ書き、`docs/progress.md` にも記録する。いまは3行ある（starlette、authlib、anyio）。期限を過ぎた行は、実行時に知らせて使わないので、消す。
-- `scripts/lock.sh` は、実行のたびに全イメージを解決し直す。日がたってから実行すると、どのイメージのロックも変わりうる。実行したら、`git diff` で変わった版を確かめ、2つのイメージを作り直し（`podman compose build rag-api` と `podman compose --profile batch build ingest`）、`podman compose up -d --force-recreate rag-api` で `rag-api` のコンテナを作り直してから、`scripts/verify.sh all` を通す。
+- 例外は、勧告（脆弱性の報告）の修正版。公開から2週間たっていなくても使う。`scripts/lock.sh` の `EXCEPTIONS` に、勧告の番号と期限を添えて1行ずつ書き、`docs/progress.md` にも記録する。いまは6行ある（starlette、authlib、anyio、httpx2、httpcore2、python-dotenv）。期限を過ぎた行は、実行時に知らせて使わないので、消す。
+- `scripts/lock.sh` は、実行のたびに全イメージを解決し直す。日がたってから実行すると、どのイメージのロックも変わりうる。実行したら、`git diff` で変わった版を確かめ、3つのイメージを作り直し（`podman compose build rag-api`、`podman compose --profile batch build ingest`、`podman compose --profile batch build eval`）、`podman compose up -d --force-recreate rag-api` で `rag-api` のコンテナを作り直してから、`scripts/verify.sh all` を通す。
 - 全パッケージのライセンスと、公開されている勧告（PyPI、OSV、GitHub の全体データベース、各リポジトリの勧告）を調べて、`docs/progress.md` に記録する。勧告を調べるのは、ロックのときと、各ステップの合格を報告する前。ロックした版に当たる勧告が見つかったら、止まって報告する。
 - 決まりの本文は `docs/loop.md` の8章。
 

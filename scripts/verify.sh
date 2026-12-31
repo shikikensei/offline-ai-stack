@@ -15,7 +15,7 @@
 set -u
 source "$(dirname "${BASH_SOURCE[0]}")/lib/env.sh"
 
-IMPLEMENTED_STEPS=(step1 step2 step3 step4)    # all で実行するステップ。ステップを実装したら足す
+IMPLEMENTED_STEPS=(step1 step2 step3 step4 step5)    # all で実行するステップ。ステップを実装したら足す
 WEBUI_HOST_ADDR="127.0.0.1:3000"   # compose.yaml の open-webui の公開先
 COMPOSE_PROJECT="$(awk '$1 == "name:" { print $2; exit }' compose.yaml)"
 WEAVIATE_INTERNAL_URL="http://weaviate:8080"   # 内部ネットワーク上の Weaviate
@@ -31,6 +31,7 @@ STEP3_QUESTION_JA="極超音速滑空体（HGV）と極超音速巡航ミサイ�
 STEP3_QUESTION_EN="米国防総省（DOD）が FY2025 に極超音速兵器のために要求した予算額はいくらですか。FY2023 の額と比べて説明してください。"
 STEP3_ATTEMPTS=3                   # LLM の出力に左右される検査（3-2〜3-4）を試す回数の上限（13.2）
 # 4-1〜4-6 で送る質問は、STEP3_QUESTION_JA を使い回す（stream なし・ありで1回ずつ）。
+STEP5_RUN_LIMIT=7200               # 5-1 の絞った eval run が、止まったままになった場合の歯止め（秒）。所要時間の合否には使わない
 STEP4_ATTEMPTS=3                   # 回答が返らなかったとき（LLM の出力に左右される）に送り直す回数の上限（13.2）
 # Open WebUI が利用者の ID を載せるヘッダ（v0.14.0 の既定の名前。env.py の FORWARD_USER_INFO_HEADER_USER_ID）
 WEBUI_USER_ID_HEADER="X-OpenWebUI-User-Id"
@@ -43,6 +44,7 @@ na_count=0
 VERIFY_TMP=""
 STEP3_TMP=""      # ステップ3の応答の置き場（回答の本文が入る。表示はしない）
 STEP4_TMP=""      # ステップ4の応答と、トレースの表示結果の置き場（同上）
+STEP5_TMP=""      # ステップ5の、絞った eval run の出力などの置き場
 verify_collection_used=0
 
 # 表示は1件1行。理由が複数行でも「、」でつないで1行にする。
@@ -305,6 +307,8 @@ cleanup() {
   [ -n "$VERIFY_TMP" ] && [ -d "$VERIFY_TMP" ] && rm -rf -- "$VERIFY_TMP"
   [ -n "$STEP3_TMP" ] && [ -d "$STEP3_TMP" ] && rm -rf -- "$STEP3_TMP"
   [ -n "$STEP4_TMP" ] && [ -d "$STEP4_TMP" ] && rm -rf -- "$STEP4_TMP"
+  step5_remove_subset
+  [ -n "$STEP5_TMP" ] && [ -d "$STEP5_TMP" ] && rm -rf -- "$STEP5_TMP"
   return 0
 }
 trap cleanup EXIT
@@ -1001,7 +1005,7 @@ step3_ask() {
 #   ids <置き場>                    「名前 trace_id」を1行ずつ（得られなければ -）。最後に「missing <存在しない trace_id>」
 #   4-1 <置き場>                    応答に trace_id がある（stream なし・あり）
 #   4-2 <置き場>                    その trace_id の行が、traces/ にちょうど1行ある
-#   4-3 <置き場> <prompts.system>   その行に 5.3 の項目がそろい、登録内容・送った質問・返った回答と一致する
+#   4-3 <置き場> <prompts.system>   その行に 5.3 の表の全項目（14 個）がそろい、登録内容・送った質問・返った回答と一致する
 #   4-4 <置き場> <ヘッダ名>         ヘッダに付けた値が user に記録されている。open-webui が、そのヘッダを送る設定になっている
 #   4-5 <置き場> <LLM名> <埋め込みモデル名> <top_k> <チャンクの size> <overlap>
 #                                  config が、config.yaml の値と一致する
@@ -1010,9 +1014,10 @@ STEP4_PY="$(cat <<'PY'
 import datetime, json, os, re, sys, uuid
 
 TRACES_DIR = "traces"   # トレースの置き場（ホスト側。compose.yaml が rag-api に渡している）
-# 指示書 5.3 の項目
+# 指示書 5.3 の表の全項目（14 個。result・error・stream・sources は、2026-12-31 に表へ入った）
 TRACE_KEYS = ["trace_id", "timestamp", "user", "question", "retrieved", "prompt", "answer", "thinking",
-              "config", "latency_ms"]
+              "config", "latency_ms", "result", "error", "stream", "sources"]
+TRACE_RESULTS = ("成功", "失敗", "切断")   # result が取る値（指示書 5.3）
 # 指示書 13.4 の 4-3 が挙げる、retrieved の各要素の項目（スコアは score、本文は text）
 CHUNK_KEYS = ["chunk_id", "doc_id", "page_start", "page_end", "score", "text"]
 LATENCY_KEYS = ["embedding", "search", "generation", "total"]
@@ -1480,10 +1485,17 @@ def cmd_4_3(tmp, prompt_path):
                 problems.append("latency_ms の total（%s）が、呼び出し側で測った時間（%.0f ミリ秒）より長い"
                                 % (latency["total"], elapsed_ms))
 
-        if line.get("stream") is not meta["stream"]:
+        # 5.3 の表のうち、result・error・stream・sources（sources の中身は、上の check_answer が見ている）
+        if not isinstance(line.get("stream"), bool):
+            problems.append("stream が真偽値ではない")
+        elif line["stream"] is not meta["stream"]:
             problems.append("stream が、要求の値（%s）と違う" % ("true" if meta["stream"] else "false"))
-        if line.get("result") != "成功":
-            problems.append("result が「成功」ではない（%s）" % str(line.get("result"))[:20])
+        if line.get("result") not in TRACE_RESULTS:
+            problems.append("result が、%s のどれでもない（%s）" % ("・".join(TRACE_RESULTS), str(line.get("result"))[:20]))
+        elif line["result"] != "成功":
+            problems.append("result が「成功」ではない（%s）。回答が返った要求なのに" % line["result"])
+        if "error" in line and line["error"] is not None:
+            problems.append("error が null ではない（成功した要求では、null にする）")
 
         detail = "チャンク %d 件、プロンプト %d 字、回答 %d 字、思考 %d 字、出典 %d 件" % (
             len(retrieved), len(system or "") + len(user or ""),
@@ -2201,7 +2213,7 @@ step4() {
 
   t1="回答の応答に trace_id が含まれる（stream なし・あり）"
   t2="その trace_id の行が、traces/ にちょうど1行ある"
-  t3="その行に 5.3 の項目がそろい、retrieved の各要素に chunk_id・doc_id・ページ・スコア・本文がある（登録内容、送った質問、返った回答と一致する）"
+  t3="その行に 5.3 の表の全項目がそろい、retrieved の各要素に chunk_id・doc_id・ページ・スコア・本文がある（登録内容、送った質問、返った回答と一致する）"
   t4="Open WebUI が転送する利用者のヘッダを付けて送ると、その値が user に記録される"
   t5="config に、その回答で使った LLM名・埋め込みモデル名・top-k・チャンク設定が入っている"
   t6="trace_id を渡すと、その1件（拾ったチャンク、プロンプト、回答）を表示するコマンドがある"
@@ -2288,6 +2300,575 @@ step4() {
     done < <(python3 -c "$STEP4_PY" ids "$STEP4_TMP" 2>/dev/null)
     step4_check 4-6 "$t6"
   fi
+}
+
+# ---- ステップ5の検査のうち、ホストの python3（標準ライブラリ）で行うもの ----
+# 成功したら補足を1行表示して終了コード0。失敗したら理由を表示して終了コード1。
+# 評価セットの質問文・正解、回答、拾ったチャンクの中身は表示しない（ID、件数、点数、ファイル名だけ）。
+# 結果の形（ragstack/eval/report.py が書く）：
+#   eval/results/<run_id>/scores.json       集計。scope は full（全問）か subset（絞った実行）
+#   eval/results/<run_id>/per_question.csv  1問1行。指標の欄は、点数（0〜1）か「採点不能」か「対象外」
+#   途中の実行は eval/results/.running-<run_id>/ にあり、ここでは見ない（名前が . で始まるものは結果に数えない）。
+#   pick-ids                        絞った実行に使う ID を2つ表示する（答えのある質問と、無い質問の、それぞれ先頭）
+#   list                            eval/results/ にあるディレクトリ名を1行ずつ（. で始まるものも含む）
+#   full                            全問の完了済みの結果のうち、最新のものの run_id を表示する（無ければ終了コード1）
+#   5-1 <終了コード> <出力の控え> <ID> <ID> <実行の前の list の控え>
+#   5-2〜5-6 <run_id>
+#   5-7 <selfcheck の出力の控え>      compose.yaml の eval サービスの定義と、コンテナの中での確かめの結果
+STEP5_PY="$(cat <<'PY'
+import csv, json, math, os, re, sys
+
+QUESTIONS = "eval/questions.jsonl"
+RESULTS = "eval/results"
+TRACES_DIR = "traces"
+RAGAS_METRICS = ["faithfulness", "context_precision", "context_recall", "answer_relevancy"]
+OWN_METRICS = ["source_match", "refusal_accuracy"]
+METRICS = RAGAS_METRICS + OWN_METRICS
+COUNT_KEYS = ["scored", "unscorable", "not_applicable"]
+UNSCORABLE, NOT_APPLICABLE = "採点不能", "対象外"
+CSV_COLUMNS = ["id", "type", "tags", "answerable", "trace_id", "result"] + METRICS + ["config"]
+USER_PREFIX = "eval:"
+TRACE_ID = re.compile(r"[0-9a-f]{32}")
+RUN_ID = re.compile(r"[0-9]{8}-[0-9]{6}-(full|subset)")
+TOLERANCE = 1e-6
+
+
+class Fail(Exception):
+    pass
+
+
+def is_number(v):
+    return isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)
+
+
+def load_questions():
+    rows = []
+    try:
+        with open(QUESTIONS, encoding="utf-8") as f:
+            for raw in f:
+                if raw.strip():
+                    rows.append(json.loads(raw))
+    except (OSError, ValueError) as e:
+        raise Fail("評価セット（%s）を読めなかった: %s（人が配置する）" % (QUESTIONS, e))
+    if not rows:
+        raise Fail("評価セット（%s）が空" % QUESTIONS)
+    return rows
+
+
+def result_dirs(include_hidden=False):
+    try:
+        names = sorted(os.listdir(RESULTS))
+    except OSError:
+        return []
+    return [n for n in names if os.path.isdir(os.path.join(RESULTS, n)) and (include_hidden or not n.startswith("."))]
+
+
+def load_scores(run_id):
+    path = os.path.join(RESULTS, run_id, "scores.json")
+    try:
+        with open(path, encoding="utf-8") as f:
+            scores = json.load(f)
+    except (OSError, ValueError) as e:
+        raise Fail("%s を読めなかった: %s" % (path, e))
+    if not isinstance(scores, dict):
+        raise Fail("%s が、JSON のオブジェクトではない" % path)
+    return scores
+
+
+def load_rows(run_id):
+    path = os.path.join(RESULTS, run_id, "per_question.csv")
+    try:
+        with open(path, encoding="utf-8", newline="") as f:
+            reader = csv.DictReader(f)
+            rows = list(reader)
+            columns = reader.fieldnames or []
+    except (OSError, csv.Error) as e:
+        raise Fail("%s を読めなかった: %s" % (path, e))
+    missing = [c for c in CSV_COLUMNS if c not in columns]
+    if missing:
+        raise Fail("%s に列が無い: %s" % (path, ", ".join(missing)))
+    return rows
+
+
+def find_full():
+    """全問の完了済みの結果のうち、最新のもの（名前が日時で始まるので、名前の順で最後）。"""
+    found = []
+    for name in result_dirs():
+        try:
+            scores = load_scores(name)
+        except Fail:
+            continue
+        if scores.get("scope") == "full" and scores.get("run_id") == name:
+            found.append(name)
+    return found[-1] if found else None
+
+
+def cell(value):
+    """per_question.csv の指標の欄を（種類, 値）にする。種類は scored・unscorable・not_applicable・bad。"""
+    if value == UNSCORABLE:
+        return "unscorable", None
+    if value == NOT_APPLICABLE:
+        return "not_applicable", None
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return "bad", None
+    if not math.isfinite(number) or not 0 <= number <= 1:
+        return "bad", None
+    return "scored", number
+
+
+def summarize(rows, metric):
+    out = {"scored": 0, "unscorable": 0, "not_applicable": 0}
+    total = 0.0
+    for row in rows:
+        kind, number = cell(row.get(metric))
+        if kind == "bad":
+            raise Fail("per_question.csv の %s の %s が、0〜1 の数でも「%s」「%s」でもない"
+                       % (row.get("id"), metric, UNSCORABLE, NOT_APPLICABLE))
+        out[kind] += 1
+        if kind == "scored":
+            total += number
+    out["mean"] = total / out["scored"] if out["scored"] else None
+    return out
+
+
+def check_block(where, block, expected, problems):
+    """scores.json の1指標ぶん（mean と3つの件数）を、per_question.csv から計算し直した値と照らす。"""
+    if not isinstance(block, dict):
+        problems.append("%s が無い" % where)
+        return
+    for key in COUNT_KEYS:
+        if block.get(key) != expected[key] or isinstance(block.get(key), bool):
+            problems.append("%s の %s（%s）が、per_question.csv から数えた値（%d）と違う"
+                            % (where, key, block.get(key), expected[key]))
+    mean = block.get("mean", "無い")
+    if expected["mean"] is None:
+        if mean is not None:
+            problems.append("%s の mean が null ではない（採点した問が無いのに）" % where)
+    elif not is_number(mean) or not 0 <= mean <= 1:
+        problems.append("%s の mean が、0〜1 の数ではない" % where)
+    elif abs(mean - expected["mean"]) > TOLERANCE:
+        problems.append("%s の mean（%.4f）が、per_question.csv から計算した値（%.4f）と違う"
+                        % (where, mean, expected["mean"]))
+
+
+def tags_of(row):
+    return [t for t in (row.get("tags") or "").split(";") if t]
+
+
+def scan_traces(wanted):
+    """traces/ の全行から、wanted の trace_id の行を集める。戻り値は trace_id → 行の並び。"""
+    found = {t: [] for t in wanted}
+    try:
+        names = sorted(n for n in os.listdir(TRACES_DIR) if n.endswith(".jsonl"))
+    except OSError as e:
+        raise Fail("トレースの置き場（%s）を読めなかった: %s" % (TRACES_DIR, e))
+    for name in names:
+        with open(os.path.join(TRACES_DIR, name), encoding="utf-8", errors="replace") as f:
+            for raw in f:
+                try:
+                    line = json.loads(raw)
+                except ValueError:
+                    continue
+                if isinstance(line, dict) and line.get("trace_id") in found:
+                    found[line["trace_id"]].append(line)
+    return found
+
+
+def cmd_5_1(code, out_path, id_a, id_b, before_path):
+    problems = []
+    if code != "0":
+        try:
+            with open(out_path, encoding="utf-8", errors="replace") as f:
+                tail = " ／ ".join(l.strip() for l in f.read().strip().split("\n")[-3:])
+        except OSError:
+            tail = ""
+        raise Fail("絞った eval run が完走しなかった（終了コード %s）: %s" % (code, tail[:400]))
+    with open(before_path, encoding="utf-8") as f:
+        before = set(f.read().split())
+    new = [n for n in result_dirs() if n not in before]
+    if len(new) != 1:
+        raise Fail("絞った実行の結果のディレクトリが、ちょうど1つ増えていない（増えたのは %d）" % len(new))
+    run_id = new[0]
+    if not RUN_ID.fullmatch(run_id) or not run_id.endswith("-subset"):
+        problems.append("結果のディレクトリ名（%s）が、<日時>-subset の形ではない" % run_id)
+    scores, rows = load_scores(run_id), load_rows(run_id)
+    if scores.get("scope") != "subset":
+        problems.append("scores.json の scope が subset ではない（%s）" % scores.get("scope"))
+    if scores.get("run_id") != run_id:
+        problems.append("scores.json の run_id が、ディレクトリ名と違う")
+    if scores.get("question_count") != 2:
+        problems.append("scores.json の question_count が 2 ではない（%s）" % scores.get("question_count"))
+    if sorted(r.get("id") for r in rows) != sorted([id_a, id_b]):
+        problems.append("per_question.csv の ID が、指定した2問と違う（%d 行）" % len(rows))
+    if find_full() == run_id:
+        problems.append("絞った実行の結果が、全問の結果として拾われる")
+    left = [n for n in result_dirs(True) if n.startswith(".running-") and n not in before]
+    if left:
+        problems.append("完走したのに、途中の置き場が残っている（%s）" % ", ".join(left))
+    return problems, "%s に scores.json（scope: subset、2 問）と per_question.csv（2 行）。全問の結果とは、scope とディレクトリ名で区別される" % run_id
+
+
+def cmd_5_2(run_id):
+    questions, rows = load_questions(), load_rows(run_id)
+    problems = []
+    if len(rows) != len(questions):
+        problems.append("per_question.csv が %d 行で、評価セットの %d 問と違う" % (len(rows), len(questions)))
+    ids, want = [r.get("id") for r in rows], [q.get("id") for q in questions]
+    if sorted(ids) != sorted(want):
+        problems.append("per_question.csv の ID の集合が、評価セットと違う（足りない %d、余分 %d）"
+                        % (len(set(want) - set(ids)), len(set(ids) - set(want))))
+    if len(set(ids)) != len(ids):
+        problems.append("per_question.csv に、同じ ID が2行以上ある")
+    return problems, "%s の per_question.csv が %d 行で、評価セットの %d 問と ID が一致" % (run_id, len(rows), len(questions))
+
+
+def cmd_5_3(run_id):
+    questions = {q.get("id"): q for q in load_questions()}
+    rows = load_rows(run_id)
+    problems = []
+    bad = [r.get("id") for r in rows if not TRACE_ID.fullmatch(r.get("trace_id") or "")]
+    if bad:
+        problems.append("trace_id が無い（または形が違う）行がある: %s" % ", ".join(map(str, bad[:5])))
+    ids = [r["trace_id"] for r in rows if TRACE_ID.fullmatch(r.get("trace_id") or "")]
+    if len(set(ids)) != len(ids):
+        problems.append("同じ trace_id が、2問以上に書かれている")
+    traces = scan_traces(set(ids))
+    for row in rows:
+        lines = traces.get(row.get("trace_id"))
+        if lines is None:
+            continue
+        if len(lines) != 1:
+            problems.append("%s の trace_id の行が、traces/ に %d 行ある（1行のはず）" % (row.get("id"), len(lines)))
+            continue
+        line = lines[0]
+        if line.get("user") != USER_PREFIX + run_id:
+            problems.append("%s のトレースの user が %s%s ではない" % (row.get("id"), USER_PREFIX, run_id))
+        question = questions.get(row.get("id"), {}).get("question")
+        if question is None or line.get("question") != question:
+            problems.append("%s のトレースの question が、評価セットの質問と違う" % row.get("id"))
+        if line.get("result") != row.get("result"):
+            problems.append("%s の result（%s）が、トレース（%s）と違う" % (row.get("id"), row.get("result"), line.get("result")))
+    return problems, "%d 行すべての trace_id が traces/ に1行ずつあり、user が %s%s、質問が評価セットと一致" % (len(rows), USER_PREFIX, run_id)
+
+
+def cmd_5_4(run_id):
+    scores, rows = load_scores(run_id), load_rows(run_id)
+    questions = load_questions()
+    problems = []
+    metrics = scores.get("metrics")
+    if not isinstance(metrics, dict):
+        raise Fail("scores.json に metrics が無い")
+    for metric in METRICS:
+        check_block("metrics.%s" % metric, metrics.get(metric), summarize(rows, metric), problems)
+    types = sorted({q.get("type") for q in questions})
+    tags = sorted({t for q in questions for t in q.get("tags") or []})
+    for key, names, pick in (("by_type", types, lambda r, n: r.get("type") == n),
+                             ("by_tag", tags, lambda r, n: n in tags_of(r))):
+        group = scores.get(key)
+        if not isinstance(group, dict):
+            problems.append("scores.json に %s が無い" % key)
+            continue
+        for name in names:
+            part = [r for r in rows if pick(r, name)]
+            block = group.get(name)
+            if not isinstance(block, dict):
+                problems.append("%s に %s が無い" % (key, name))
+                continue
+            if block.get("question_count") != len(part):
+                problems.append("%s.%s の question_count（%s）が、%d ではない" % (key, name, block.get("question_count"), len(part)))
+            for metric in METRICS:
+                check_block("%s.%s.%s" % (key, name, metric), block.get(metric), summarize(part, metric), problems)
+    shown = "、".join("%s %s" % (m, "－" if metrics[m].get("mean") is None else "%.2f" % metrics[m]["mean"])
+                     for m in METRICS if isinstance(metrics.get(m), dict))
+    return problems, "RAGAS の4指標・出典一致率・「分からない」正答率（%s）と、種類別 %d 種・タグ別 %d 種の集計があり、per_question.csv から計算し直した値と合う" % (shown, len(types), len(tags))
+
+
+def cmd_5_5(run_id):
+    scores, rows = load_scores(run_id), load_rows(run_id)
+    metrics = scores.get("metrics") if isinstance(scores.get("metrics"), dict) else {}
+    problems, shown = [], []
+    for metric in METRICS:
+        block = metrics.get(metric)
+        if not isinstance(block, dict) or any(not isinstance(block.get(k), int) or isinstance(block.get(k), bool)
+                                              or block[k] < 0 for k in COUNT_KEYS):
+            problems.append("metrics.%s に、件数（%s）がそろっていない" % (metric, ", ".join(COUNT_KEYS)))
+            continue
+        if sum(block[k] for k in COUNT_KEYS) != len(rows):
+            problems.append("metrics.%s の件数の合計が、問数（%d）と違う" % (metric, len(rows)))
+        if block["scored"] == 0:
+            problems.append("metrics.%s は、採点できた問が 1 つも無い（採点不能 %d、対象外 %d）"
+                            % (metric, block["unscorable"], block["not_applicable"]))
+        if block != {**block, **{k: summarize(rows, metric)[k] for k in COUNT_KEYS}}:
+            problems.append("metrics.%s の件数が、per_question.csv と違う" % metric)
+        shown.append("%s %d/%d/%d" % (metric, block["scored"], block["unscorable"], block["not_applicable"]))
+    return problems, "指標ごとの件数（採点した数/採点不能/対象外）：%s。全問が採点不能の指標は無い" % "、".join(shown)
+
+
+def cmd_5_6(run_id):
+    scores, rows = load_scores(run_id), load_rows(run_id)
+    problems = []
+    config = scores.get("config")
+    if not isinstance(config, dict):
+        raise Fail("scores.json に config（実行時設定）が無い")
+    for section, key in (("llm", "model"), ("llm", "context_length"), ("embedding", "model"), ("retrieval", "top_k"),
+                         ("retrieval", "hybrid_alpha"), ("chunk", "size"), ("chunk", "overlap"),
+                         ("eval", "judge_llm_model"), ("eval", "judge_embedding_model"),
+                         ("eval", "judge_reasoning_effort")):   # 採点役の思考の扱い（点数の出方に効く）
+        if not isinstance(config.get(section), dict) or config[section].get(key) in (None, ""):
+            problems.append("config に %s.%s が無い" % (section, key))
+    # 回答の側の設定は、トレースに残った値（その回答で実際に使った設定）と同じであること
+    ids = [r["trace_id"] for r in rows if TRACE_ID.fullmatch(r.get("trace_id") or "")]
+    answering = {k: v for k, v in config.items() if k != "eval"}
+    differ = 0
+    for lines in scan_traces(set(ids)).values():
+        if len(lines) == 1 and lines[0].get("config") != answering:
+            differ += 1
+    if differ:
+        problems.append("config（eval を除く）が、トレースの config と違う（%d 問）" % differ)
+    for row in rows:
+        try:
+            if json.loads(row.get("config") or "") != config:
+                problems.append("per_question.csv の %s の config が、scores.json と違う" % row.get("id"))
+                break
+        except ValueError:
+            problems.append("per_question.csv の %s の config を、JSON として読めない" % row.get("id"))
+            break
+    code = scores.get("code")
+    if not isinstance(code, dict):
+        raise Fail("scores.json に code（コードの版）が無い")
+    commit, dirty = code.get("commit"), code.get("dirty_files")
+    if not (isinstance(commit, str) and re.fullmatch(r"[0-9a-f]{40}", commit)):
+        problems.append("code.commit が、コミット ID（16進 40 桁）ではない")
+    if not (dirty == "不明" or (isinstance(dirty, list) and all(isinstance(p, str) and p for p in dirty))):
+        problems.append("code.dirty_files が、ファイルの一覧でも「不明」でもない")
+    if scores.get("question_count") != len(rows) or isinstance(scores.get("question_count"), bool):
+        problems.append("question_count（%s）が、per_question.csv の行数（%d）と違う" % (scores.get("question_count"), len(rows)))
+    detail = "実行時設定（LLM %s、埋め込み %s、top_k %s、採点役 %s）、コミット %s、未コミットの変更 %s、問数 %s" % (
+        (config.get("llm") or {}).get("model"), (config.get("embedding") or {}).get("model"),
+        (config.get("retrieval") or {}).get("top_k"),
+        "%s・思考 %s" % ((config.get("eval") or {}).get("judge_llm_model"), (config.get("eval") or {}).get("judge_reasoning_effort")),
+        str(commit)[:7], "不明" if dirty == "不明" else "%d 件" % len(dirty or []), scores.get("question_count"))
+    print("commit %s" % commit, file=sys.stderr)
+    return problems, detail
+
+
+def compose_eval():
+    """compose.yaml の eval サービスの定義から、ネットワーク、ポートの有無、環境変数を読む（字下げで読む）。"""
+    with open("compose.yaml", encoding="utf-8") as f:
+        lines = f.read().split("\n")
+    block, on = [], False
+    for line in lines:
+        if re.match(r"^  eval:\s*(#.*)?$", line):
+            on = True
+            continue
+        if on and re.match(r"^ {0,2}\S", line) and not line.strip().startswith("#"):
+            break
+        if on:
+            block.append(line)
+    if not block:
+        raise Fail("compose.yaml に eval サービスが無い")
+    keys, current = {}, None
+    for line in block:
+        m = re.match(r"^    ([A-Za-z_]+):\s*(.*)$", line)
+        if m:
+            current = m.group(1)
+            keys[current] = [m.group(2).split(" #")[0].strip()] if m.group(2).split(" #")[0].strip() else []
+        elif current and line.strip() and not line.strip().startswith("#"):
+            keys[current].append(line.split(" #")[0].strip())
+    return keys
+
+
+def cmd_5_7(check_path):
+    keys = compose_eval()
+    problems = []
+    networks = [n.lstrip("- ").strip() for n in keys.get("networks", [])]
+    if networks != ["rag-internal"]:
+        problems.append("compose.yaml の eval の networks が rag-internal だけではない（%s）" % ", ".join(networks))
+    for key in ("ports", "network_mode", "extra_hosts", "dns"):
+        if key in keys:
+            problems.append("compose.yaml の eval に %s がある" % key)
+    env = {}
+    for item in keys.get("environment", []):
+        name, _, value = item.lstrip("- ").partition(":" if ":" in item and "=" not in item.split(":")[0] else "=")
+        env[name.strip()] = value.strip().strip("\"'")
+    if env.get("RAGAS_DO_NOT_TRACK") != "true":
+        problems.append("compose.yaml の eval の RAGAS_DO_NOT_TRACK が true ではない（%s）" % env.get("RAGAS_DO_NOT_TRACK"))
+    with open("compose.yaml", encoding="utf-8") as f:
+        text = f.read()
+    if not re.search(r"^networks:\n(?:.*\n)*?  rag-internal:\n(?:    .*\n)*?    internal: true", text, re.M):
+        problems.append("compose.yaml の rag-internal が、内部専用（internal: true）になっていない")
+    try:
+        with open(check_path, encoding="utf-8") as f:
+            check = json.loads(f.read().strip().split("\n")[-1])
+    except (OSError, ValueError, IndexError) as e:
+        raise Fail("eval のコンテナの中での確かめ（scripts/eval.sh selfcheck）の結果を読めなかった: %s" % e)
+    if check.get("ragas_do_not_track") is not True:
+        problems.append("eval のコンテナの中で、ragas が利用統計を「送る」と判定している")
+    if check.get("env") != "true":
+        problems.append("eval のコンテナの環境変数 RAGAS_DO_NOT_TRACK が true ではない")
+    if check.get("default_route") is not False:
+        problems.append("eval のコンテナに、外へ出る経路（デフォルト経路）がある")
+    if check.get("outside_reachable") is not False:
+        problems.append("eval のコンテナから、外部のアドレスに接続できる")
+    return problems, "eval のネットワークは rag-internal（内部専用）だけで、ポートの公開は無い。RAGAS_DO_NOT_TRACK は true で、コンテナの中の ragas（%s）も「送らない」と判定。コンテナに外へ出る経路が無い" % check.get("ragas_version")
+
+
+def main():
+    cmd, args = sys.argv[1], sys.argv[2:]
+    try:
+        if cmd == "pick-ids":
+            questions = load_questions()
+            yes = [q["id"] for q in questions if q.get("answerable") is True]
+            no = [q["id"] for q in questions if q.get("answerable") is False]
+            if not yes or not no:
+                raise Fail("評価セットに、答えのある質問と無い質問の両方が無い")
+            print(yes[0], no[0])
+            return 0
+        if cmd == "list":
+            print("\n".join(result_dirs(True)))
+            return 0
+        if cmd == "full":
+            run_id = find_full()
+            if run_id is None:
+                raise Fail("全問を流した結果が eval/results/ に無い（scripts/eval.sh run で全問の評価を実行する。時間がかかるので、検証の外で行う）")
+            print(run_id)
+            return 0
+        table = {"5-1": cmd_5_1, "5-2": cmd_5_2, "5-3": cmd_5_3, "5-4": cmd_5_4, "5-5": cmd_5_5, "5-6": cmd_5_6,
+                 "5-7": cmd_5_7}
+        problems, detail = table[cmd](*args)
+    except Fail as e:
+        print(e)
+        return 1
+    except Exception as e:
+        print("検査を実行できなかった: %s: %s" % (type(e).__name__, e))
+        return 1
+    if problems:
+        print("\n".join(list(dict.fromkeys(problems))[:8]))
+        return 1
+    print(detail)
+    return 0
+
+
+sys.exit(main())
+PY
+)"
+
+# ステップ5の検査を1件実行して、○× を表示する。
+#   $1 ID  $2 確かめたこと  $3 以降は STEP5_PY に渡す引数
+step5_check() {
+  local id="$1" title="$2" out
+  shift 2
+  if out="$(python3 -c "$STEP5_PY" "$id" "$@" 2>/dev/null)"; then
+    ok "$id" "${title}（$(one_line "$out")）"
+  else
+    ng "$id" "$title" "$out"
+  fi
+}
+
+# 検証が作った、絞った実行の結果を消す（13.2）。消すのは、実行の前には無かった、名前が -subset で終わるものだけ。
+# 全問の結果と、検証より前からあるものには触れない。トレースは消さない。
+step5_remove_subset() {
+  local name
+  [ -n "$STEP5_TMP" ] && [ -f "${STEP5_TMP}/before.txt" ] || return 0
+  while read -r name; do
+    [ -z "$name" ] && continue
+    grep -qxF -- "$name" "${STEP5_TMP}/before.txt" && continue
+    case "$name" in
+      *-subset) [ -d "eval/results/${name}" ] && rm -rf -- "eval/results/${name}" ;;
+    esac
+  done < <(python3 -c "$STEP5_PY" list 2>/dev/null)
+  return 0
+}
+
+step5() {
+  local t1 t2 t3 t4 t5 t6 t7 t8 ids id_a id_b code full out commit prompt_path
+  echo "== ステップ5：評価（完了条件4） =="
+
+  STEP5_TMP="$(mktemp -d)"
+
+  t1="問数を絞った eval run が完走し、その結果が全問の結果と区別されている"
+  t2="全問を流した結果が eval/results/ にあり、per_question.csv の行数が評価セットの問数と一致する"
+  t3="その per_question.csv の各行に trace_id があり、すべてトレースに存在する（rag-api の経路を通っている）"
+  t4="scores.json に、RAGAS の4指標、出典一致率、「分からない」正答率、種類別・タグ別の集計がある"
+  t5="scores.json に指標ごとの採点不能の件数があり、全問が採点不能の指標が無い"
+  t6="scores.json に、実行時設定、コードの版、未コミットの変更ファイルの一覧、流した問数がある"
+  t7="eval が内部ネットワークだけに接続しており、RAGAS の利用統計の送信が無効になっている"
+  t8="「分からない」の判定用プロンプトが prompts/ にある"
+
+  # 5-1 問数を絞った eval run が完走し、その結果が全問の結果と区別されている
+  #     答えのある質問と無い質問を1問ずつ流す（RAGAS の採点と「分からない」の判定の両方を通る）。ID は評価セットから
+  #     読む（質問文は読まない・写さない）。LLM を十数回呼ぶ。GPU の状態で所要時間が大きく変わるので、秒数では
+  #     落とさず、完走したかで判定する（STEP5_RUN_LIMIT は、止まったままになった場合の歯止め）。
+  #     作った結果は消す。送った質問のトレースは残る（user が eval:<run_id> の行）。
+  if [ ! -x scripts/eval.sh ]; then
+    ng 5-1 "$t1" "scripts/eval.sh が無い（または、実行できない）"
+  elif ! ids="$(python3 -c "$STEP5_PY" pick-ids 2>&1)"; then
+    ng 5-1 "$t1" "$ids"
+  else
+    read -r id_a id_b <<<"$ids"
+    python3 -c "$STEP5_PY" list >"${STEP5_TMP}/before.txt" 2>/dev/null
+    timeout "$STEP5_RUN_LIMIT" scripts/eval.sh run --ids "$id_a" "$id_b" >"${STEP5_TMP}/run.out" 2>&1 </dev/null
+    code="$?"
+    step5_check 5-1 "$t1" "$code" "${STEP5_TMP}/run.out" "$id_a" "$id_b" "${STEP5_TMP}/before.txt"
+    step5_remove_subset
+  fi
+
+  # 5-2〜5-6 は、全問を流した結果（検証の外で実行したもの）を調べる。完了済みで、scope が full の最新のもの。
+  if ! full="$(python3 -c "$STEP5_PY" full 2>&1)"; then
+    ng 5-2 "$t2" "$full"
+    ng 5-3 "$t3" "$full"
+    ng 5-4 "$t4" "$full"
+    ng 5-5 "$t5" "$full"
+    ng 5-6 "$t6" "$full"
+  else
+    # 5-2 全問を流した結果が eval/results/ にあり、per_question.csv の行数が評価セットの問数と一致する
+    step5_check 5-2 "$t2" "$full"
+    # 5-3 各行に trace_id があり、すべてトレースに存在する。その行が、この実行が送った質問のものであること
+    #     （user が eval:<run_id>、質問が評価セットの同じ ID のもの）も照らす。
+    step5_check 5-3 "$t3" "$full"
+    # 5-4 RAGAS の4指標、出典一致率、「分からない」正答率、種類別・タグ別の集計。per_question.csv から計算し直して照らす。
+    step5_check 5-4 "$t4" "$full"
+    # 5-5 指標ごとの採点不能の件数があり、全問が採点不能の指標が無い（採点した数が 0 の指標が無い）
+    step5_check 5-5 "$t5" "$full"
+    # 5-6 実行時設定、コードの版、未コミットの変更ファイルの一覧、流した問数
+    #     git の履歴があれば、コミット ID が実在することも確かめる。
+    if out="$(python3 -c "$STEP5_PY" 5-6 "$full" 2>"${STEP5_TMP}/commit.txt")"; then
+      commit="$(awk '$1 == "commit" { print $2; exit }' "${STEP5_TMP}/commit.txt")"
+      if has_git_history && ! git cat-file -e "${commit}^{commit}" 2>/dev/null; then
+        ng 5-6 "$t6" "code.commit（${commit}）が、このリポジトリの履歴に無い"
+      else
+        ok 5-6 "${t6}（$(one_line "$out")）"
+      fi
+    else
+      ng 5-6 "$t6" "$out"
+    fi
+  fi
+
+  # 5-7 eval が内部ネットワークだけに接続しており、RAGAS の利用統計の送信が無効になっている
+  #     compose.yaml の定義に加えて、eval のコンテナを実際に起動し、その中で確かめる
+  #     （ragas 自身の判定、デフォルト経路の有無、文書用のアドレス 192.0.2.1 への接続が経路なしで失敗すること）。
+  if [ ! -x scripts/eval.sh ]; then
+    ng 5-7 "$t7" "scripts/eval.sh が無い（または、実行できない）"
+  else
+    timeout 300 scripts/eval.sh selfcheck >"${STEP5_TMP}/selfcheck.out" 2>"${STEP5_TMP}/selfcheck.err" </dev/null
+    step5_check 5-7 "$t7" "${STEP5_TMP}/selfcheck.out"
+  fi
+
+  # 5-8 「分からない」の判定用プロンプトが prompts/ にある
+  #     config.yaml の prompts.refusal_judge が指すファイルが prompts/ の下にあり、本文がコードに重複していないこと（3-6 と同じ照らし方）。
+  prompt_path="$(cfg_get prompts refusal_judge)"
+  case "$prompt_path" in
+    prompts/*)
+      if out="$(target_files | python3 -c "$STEP3_PY" prompt "$prompt_path" 2>&1)"; then
+        ok 5-8 "${t8}（$(one_line "$out")）"
+      else
+        ng 5-8 "$t8" "$out"
+      fi ;;
+    "") ng 5-8 "$t8" "config.yaml に prompts.refusal_judge が無い" ;;
+    *)  ng 5-8 "$t8" "config.yaml の prompts.refusal_judge（${prompt_path}）が、prompts/ の下を指していない" ;;
+  esac
 }
 
 usage() {
