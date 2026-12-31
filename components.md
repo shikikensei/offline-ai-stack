@@ -41,7 +41,7 @@
 | idna | 3.22 | BSD-3-Clause | 可 | License-Expression | ロック |
 | joserfc | 1.8.0 | BSD-3-Clause | 可 | License の欄 | ロック |
 | packaging | 26.4 | Apache-2.0 OR BSD-2-Clause | 可 | License-Expression | ロック |
-| pip | 25.0.1 | MIT | 可 | License の欄 | ロックに無い（土台のイメージのもの） |
+| pip | 25.0.1 | MIT | 可 | License の欄 | ロックに無い（土台のイメージのもの）。ビルドのとき（ロックのハッシュに合う wheel の導入）にだけ使い、実行時には動かさない。25.0.1 には勧告が6件ある（docs/progress.md の表の34。次にイメージを作り直すときに、イメージから消す） |
 | protobuf | 7.37.0 | BSD-3-Clause | 可 | License の欄 | ロック |
 | pycparser | 3.12 | BSD-3-Clause | 可 | License-Expression | ロック |
 | pydantic | 2.14.4 | MIT | 可 | License-Expression | ロック |
@@ -118,7 +118,7 @@ wheel に同梱された共有ライブラリ（Python の拡張モジュール�
 | idna | 3.22 | BSD-3-Clause | 可 | License-Expression | ロック |
 | joserfc | 1.8.0 | BSD-3-Clause | 可 | License の欄 | ロック |
 | packaging | 26.4 | Apache-2.0 OR BSD-2-Clause | 可 | License-Expression | ロック |
-| pip | 25.0.1 | MIT | 可 | License の欄 | ロックに無い（土台のイメージのもの） |
+| pip | 25.0.1 | MIT | 可 | License の欄 | ロックに無い（土台のイメージのもの）。ビルドのとき（ロックのハッシュに合う wheel の導入）にだけ使い、実行時には動かさない。25.0.1 には勧告が6件ある（docs/progress.md の表の34。次にイメージを作り直すときに、イメージから消す） |
 | protobuf | 7.37.0 | BSD-3-Clause | 可 | License の欄 | ロック |
 | pycparser | 3.12 | BSD-3-Clause | 可 | License-Expression | ロック |
 | pydantic | 2.14.4 | MIT | 可 | License-Expression | ロック |
@@ -242,7 +242,7 @@ wheel に同梱された共有ライブラリ（Python の拡張モジュール�
 | packaging | 26.4 | Apache-2.0 OR BSD-2-Clause | 可 | License-Expression | ロック |
 | pandas | 3.1.2 | BSD-3-Clause | 可 | License-Expression | ロック |
 | pillow | 13.0.0 | MIT-CMU | 可 | License-Expression | ロック |
-| pip | 25.0.1 | MIT | 可 | License の欄 | ロックに無い（土台のイメージのもの） |
+| pip | 25.0.1 | MIT | 可 | License の欄 | ロックに無い（土台のイメージのもの）。ビルドのとき（ロックのハッシュに合う wheel の導入）にだけ使い、実行時には動かさない。25.0.1 には勧告が6件ある（docs/progress.md の表の34。次にイメージを作り直すときに、イメージから消す） |
 | propcache | 0.5.4 | Apache-2.0 | 可 | License の欄 | ロック |
 | pyarrow | 26.0.1 | Apache-2.0 | 可 | License-Expression | ロック |
 | pydantic | 2.14.4 | MIT | 可 | License-Expression | ロック |

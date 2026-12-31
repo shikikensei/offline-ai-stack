@@ -535,6 +535,9 @@ def render(facts, known):
                     v, reason = CHECK, "ロックの版（%s）と違う" % lock[key]
             else:
                 origin = "ロックに無い（土台のイメージのもの）"
+            note = (known.get("package_notes") or {}).get(norm(pkg["name"]))
+            if note:
+                origin += "。" + note
             rows.append([pkg["name"], pkg["version"], expr or CHECK, rep.verdict(where, "%s %s" % (pkg["name"], pkg["version"]), v, reason),
                          source or "取れなかった", origin])
         for key, version in sorted(lock.items()):
