@@ -182,10 +182,14 @@ Open WebUI → rag-api (/v1/chat/completions)
 | `question` | 質問 |
 | `retrieved` | 拾ったチャンクの配列（`chunk_id`、`doc_id`、`page_start`、`page_end`、スコア、本文） |
 | `prompt` | LLMに渡したプロンプト全文 |
-| `answer` | 回答本文 |
+| `answer` | 回答本文。末尾の出典の行は含めない（出典は `sources` に入れる） |
 | `thinking` | 思考モードの出力（あれば）。回答本文とは分けて保存する |
 | `config` | LLM名、埋め込みモデル名、top-k、チャンク設定などの実行時設定 |
 | `latency_ms` | 検索・生成それぞれの所要時間 |
+| `result` | 結果（成功、失敗、切断のいずれか） |
+| `error` | 失敗したときのエラーの内容 |
+| `stream` | 要求が stream ありだったかどうか |
+| `sources` | 回答で引用した出典（`retrieved` のうち、回答に番号が出たもの） |
 
 トレースには本文が残る。ver1.1 でプロジェクト単位に分ける前提で、書き出し先を1箇所の関数にまとめておく。
 
