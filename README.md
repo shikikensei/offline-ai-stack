@@ -32,7 +32,7 @@
 前提：WSL2（Ubuntu 24.04）、Podman、NVIDIA Container Toolkit（CDI 設定済み）、pipx が入っていること。
 
 ```bash
-# 1. ホストの準備（初回だけ。podman-compose 1.6.0 を導入し、~/.bashrc に設定を1行追記する）
+# 1. ホストの準備（初回だけ。podman-compose 1.6.0 と依存を、ロックした版で導入し、~/.bashrc に設定を1行追記する。PyPI へ通信する）
 scripts/setup-host.sh
 source ~/.bashrc
 
@@ -260,6 +260,26 @@ scripts/verify.sh step7         # 一覧の中身を確かめる
 
 - **「要確認」が出たら**：その部品のライセンスを、配布元の文書（公式リポジトリの LICENSE、wheel の中のライセンス文書、モデルの配布元の説明）で自分で読んで確かめ、`components-known.json` に、出どころと確かめた日を添えて書く。版・タグ・ID が変わると、前に確かめた行は使われなくなる（確かめ直すため）。ライセンスの名前が区分の表（`licenses`）に無いときは、2章-6 のどれに当たるかを決めてから足す。判断に迷うものは、足す前に相談する。
 - **Weaviate のライセンスキー**：Weaviate のリポジトリは、企業向けの機能（`wl/` ディレクトリ）だけが別のライセンスで、ライセンスキーがあるときだけ有効になる。ver0 はキーを設定しない。`compose.yaml` の Weaviate に `LICENSE_KEY`・`LICENSE_KEY_FILE` を足さないこと（`scripts/verify.sh` の常時検査 0-7 が確かめる）。
+
+## 持ち込み（バンドルと復元）
+
+ネットワークにつながらない PC へは、バンドルを作って運び、復元する。手順の全体は `docs/持ち込み手順書.md`。
+
+```bash
+# 開発機：バンドルを作る（コミットしていない変更が無い状態で。数分。約 23 GB）
+scripts/make-bundle.sh            # bundle/ を作る。作り直すときは --replace
+scripts/verify.sh step8           # バンドルの中身を確かめる
+
+# 持ち込み先：復元する（バンドルを置いた場所から実行する）
+bash <バンドル>/restore.sh --check-only            # 中身を SHA256SUMS と照らすだけ
+bash <バンドル>/restore.sh --dest ~/offline-ai-stack
+```
+
+- **バンドルに入るもの**：`compose.yaml` の全イメージ、`models/`、podman-compose 本体と依存の wheel、リポジトリ（評価セットを除く）、作成元のコミット ID、`components.md`、`SHA256SUMS`。
+- **入らないもの**：題材の PDF、評価セット、中間ファイル、DB の中身、トレース、評価結果。題材と評価セットは別に運び、残りは持ち込み先で作り直す。
+- **持ち込み先で実行する検証**：`scripts/verify.sh step1 step2 step3 step4 step5`。
+- **まっさらな環境では、まだ確かめていない**（`docs/既知の制限.md` の7章、手順書の9章）。
+- バンドルは、自分の機械の間だけで運ぶ（Ollama のイメージが NVIDIA のライブラリを含むため。`components.md` の ollama の行）。
 
 ## 依存の版の決め方
 

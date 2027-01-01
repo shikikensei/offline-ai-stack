@@ -1,12 +1,16 @@
 #!/usr/bin/env bash
 # 自作イメージのロックファイルを作り直す（開発機だけで使う。PyPI への通信が要る）。
 #
-#   scripts/lock.sh
+#   scripts/lock.sh                               全部を解決し直す
+#   scripts/lock.sh --only tools/podman-compose   そのディレクトリのロックだけを作り直す（ほかのロックは動かさない）
 #
 # images/<名前>/requirements.in（コードが直接使うパッケージ）から、
 # images/<名前>/requirements.lock（間接依存を含む全パッケージの版とハッシュ）を作る。
 # 道具は uv（開発機に入れてあるもの。イメージには入れない）。
 # Python の版とプラットフォームは、土台のイメージ（Containerfile の FROM）に合わせる。
+#
+# tools/<名前>/requirements.in（ホスト側の単体ツール。podman-compose）も、同じ決まりでロックする。
+# こちらの Python の版とプラットフォームは、ホスト（Ubuntu 24.04）に合わせる。
 #
 # 版の選び方（docs/loop.md の8章「版の決まり」。経緯は docs/progress.md の「人に決めてほしいこと」の表の8・9・14）：
 # - 公開から2週間以上たった版のうち、一番新しいものを使う（出たばかりの版は、不具合や差し替えが見つかる前なので避ける）。
@@ -26,7 +30,21 @@ source "$(dirname "${BASH_SOURCE[0]}")/lib/env.sh"
 
 PYTHON_VERSION="3.12"                     # images/*/Containerfile の FROM と同じ系列
 PYTHON_PLATFORM="x86_64-manylinux_2_36"   # Debian bookworm（glibc 2.36）
+HOST_PYTHON_VERSION="3.12"                # ホスト（Ubuntu 24.04）の python3。tools/ のロックに使う
+HOST_PYTHON_PLATFORM="x86_64-manylinux_2_39"   # Ubuntu 24.04（glibc 2.39）
 MIN_AGE_DAYS=14                           # 公開からこの日数がたった版だけを使う
+
+only=""
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --only) [ "$#" -ge 2 ] || { echo "--only のあとにディレクトリが無い" >&2; exit 2; }; only="${2%/}"; shift 2 ;;
+    *) echo "使い方: scripts/lock.sh [--only <ディレクトリ>]" >&2; exit 2 ;;
+  esac
+done
+if [ -n "$only" ] && [ ! -f "${only}/requirements.in" ]; then
+  echo "${only}/requirements.in が無い" >&2
+  exit 2
+fi
 
 # 例外：決まりで選ばれる版が既知の勧告の対象で、修正版が公開から2週間たっていないもの（docs/loop.md 8章）。
 # 1行に1件、「パッケージ名|この日時までに公開された版を使ってよい（UTC）|理由」の形で書く。
@@ -69,9 +87,14 @@ done
 
 found=0
 lock_files=()
-for in_file in images/*/requirements.in; do
+for in_file in images/*/requirements.in tools/*/requirements.in; do
   [ -f "$in_file" ] || continue
+  [ -z "$only" ] || [ "$in_file" = "${only}/requirements.in" ] || continue
   found=1
+  case "$in_file" in
+    tools/*) py_version="$HOST_PYTHON_VERSION"; py_platform="$HOST_PYTHON_PLATFORM" ;;
+    *)       py_version="$PYTHON_VERSION"; py_platform="$PYTHON_PLATFORM" ;;
+  esac
   lock_file="${in_file%.in}.lock"
   echo "== ${in_file} → ${lock_file}"
   uv pip compile "$in_file" \
@@ -80,8 +103,8 @@ for in_file in images/*/requirements.in; do
     --upgrade \
     --exclude-newer "$cutoff" \
     "${exception_args[@]}" \
-    --python-version "$PYTHON_VERSION" \
-    --python-platform "$PYTHON_PLATFORM" \
+    --python-version "$py_version" \
+    --python-platform "$py_platform" \
     --custom-compile-command "scripts/lock.sh" \
     --quiet
   echo "   $(grep -cE '^[A-Za-z0-9_.-]+==' "$lock_file") パッケージ"
@@ -89,7 +112,7 @@ for in_file in images/*/requirements.in; do
 done
 
 if [ "$found" -eq 0 ]; then
-  echo "images/*/requirements.in が1つも無い" >&2
+  echo "requirements.in が1つも無い（images/*/、tools/*/）" >&2
   exit 1
 fi
 

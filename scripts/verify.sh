@@ -15,7 +15,7 @@
 set -u
 source "$(dirname "${BASH_SOURCE[0]}")/lib/env.sh"
 
-IMPLEMENTED_STEPS=(step1 step2 step3 step4 step5 step6 step7)    # all で実行するステップ。ステップを実装したら足す
+IMPLEMENTED_STEPS=(step1 step2 step3 step4 step5 step6 step7 step8)    # all で実行するステップ。ステップを実装したら足す
 WEBUI_HOST_ADDR="127.0.0.1:3000"   # compose.yaml の open-webui の公開先
 COMPOSE_PROJECT="$(awk '$1 == "name:" { print $2; exit }' compose.yaml)"
 WEAVIATE_INTERNAL_URL="http://weaviate:8080"   # 内部ネットワーク上の Weaviate
@@ -46,6 +46,7 @@ STEP3_TMP=""      # ステップ3の応答の置き場（回答の本文が入�
 STEP4_TMP=""      # ステップ4の応答と、トレースの表示結果の置き場（同上）
 STEP5_TMP=""      # ステップ5の、絞った eval run の出力などの置き場
 STEP7_TMP=""      # ステップ7の、検証用に生成した一覧と、作りものの事実の置き場
+STEP8_TMP=""      # ステップ8の、偽バンドルと、バンドルのハッシュの置き場
 verify_collection_used=0
 
 # 表示は1件1行。理由が複数行でも「、」でつないで1行にする。
@@ -311,6 +312,7 @@ cleanup() {
   step5_remove_subset
   [ -n "$STEP5_TMP" ] && [ -d "$STEP5_TMP" ] && rm -rf -- "$STEP5_TMP"
   [ -n "$STEP7_TMP" ] && [ -d "$STEP7_TMP" ] && rm -rf -- "$STEP7_TMP"
+  [ -n "$STEP8_TMP" ] && [ -d "$STEP8_TMP" ] && rm -rf -- "$STEP8_TMP"
   return 0
 }
 trap cleanup EXIT
@@ -3804,6 +3806,622 @@ step7() {
   fi
 
   rm -rf -- "$tmp"; STEP7_TMP=""
+}
+
+# ---- ステップ8の検査のうち、ホストの python3（標準ライブラリ）で行うもの ----
+# 成功したら補足を1行表示して終了コード0。失敗したら理由を表示して終了コード1。
+#   hash <バンドル> <出力JSON>                      バンドルの全ファイルの SHA-256 を1回だけ計算して書く（8-3・8-4 が読む）
+#   check 8-1 <バンドル>
+#   check 8-2 <バンドル> <サービスの表> <モデル名の一覧>
+#   check 8-3 <バンドル> <hash の出力>
+#   check 8-4 <バンドル> <hash の出力>
+#   check 8-6 <手順書>
+#   check 8-7 <手順書> <進捗メモ> <既知の制限>
+# 環境変数 STEP8_NO_PODMAN=1 のときは、開発機のイメージとの照合を飛ばす（作りものの入力で判定を確かめるときだけ使う）。
+STEP8_PY="$(cat <<'PY'
+import hashlib, json, os, re, subprocess, sys, tarfile
+
+EVAL_SET = ("eval/questions.jsonl", "eval/questions-review.md")
+MANIFEST = "corpus/manifest.yaml"
+TOOLS_DIR = "tools/podman-compose"
+DOTENV_MIN = (1, 2, 5)   # 勧告 GHSA-3f4c-pq79-c39p の修正版（docs/progress.md の表の35）
+
+def fail(msg):
+    print(msg)
+    sys.exit(1)
+
+def git(*args, binary=False):
+    r = subprocess.run(["git"] + list(args), capture_output=True)
+    if r.returncode != 0:
+        raise RuntimeError("git %s が失敗した: %s" % (" ".join(args), r.stderr.decode("utf-8", "replace").strip()))
+    return r.stdout if binary else r.stdout.decode("utf-8")
+
+def sha256_file(path):
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for block in iter(lambda: f.read(8 * 1024 * 1024), b""):
+            h.update(block)
+    return h.hexdigest()
+
+def bundle_files(bundle):
+    """バンドルの中の全部の項目。戻り値は（通常のファイルの相対パス、通常のファイルでもディレクトリでもないもの）"""
+    files, odd = [], []
+    for root, dirs, names in os.walk(bundle):
+        for d in dirs:
+            if os.path.islink(os.path.join(root, d)):
+                odd.append(os.path.relpath(os.path.join(root, d), bundle))
+        for n in names:
+            p = os.path.join(root, n)
+            rel = os.path.relpath(p, bundle)
+            if os.path.islink(p) or not os.path.isfile(p):
+                odd.append(rel)
+            else:
+                files.append(rel)
+    return sorted(files), sorted(odd)
+
+def read_commit_id(bundle):
+    p = os.path.join(bundle, "COMMIT_ID")
+    if not os.path.isfile(p):
+        fail("バンドルに COMMIT_ID が無い")
+    c = open(p, encoding="utf-8").read().strip()
+    if not re.fullmatch(r"[0-9a-f]{40}", c):
+        fail("COMMIT_ID の中身がコミット ID（40 桁）ではない")
+    return c
+
+def git_blob_id(data):
+    return hashlib.sha1(b"blob %d\0" % len(data) + data).hexdigest()
+
+def tree_at(commit):
+    """コミットの全ファイル。パス → (モード, blob の ID)"""
+    out = {}
+    for rec in git("ls-tree", "-r", "-z", commit).split("\0"):
+        if not rec:
+            continue
+        meta, path = rec.split("\t", 1)
+        mode, typ, oid = meta.split()
+        out[path] = (mode, oid)
+    return out
+
+def parse_lock(path):
+    """ロックファイル → [(名前, 版, {ハッシュ})]"""
+    entries, cur = [], None
+    for raw in open(path, encoding="utf-8"):
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        m = re.match(r"^([A-Za-z0-9_.-]+)==([^\s\\;]+)", line)
+        if m:
+            cur = (m.group(1), m.group(2), set())
+            entries.append(cur)
+        for h in re.findall(r"--hash=sha256:([0-9a-f]{64})", line):
+            if cur is None:
+                fail("ロックファイルを読めない（ハッシュの前にパッケージの行が無い）")
+            cur[2].add(h)
+    return entries
+
+def norm(name):
+    return re.sub(r"[-_.]+", "_", name).lower()
+
+def version_tuple(v):
+    return tuple(int(x) for x in re.findall(r"\d+", v)[:3])
+
+def check_8_1(bundle):
+    if not os.path.isdir(bundle):
+        fail("%s/ が無い（scripts/make-bundle.sh を実行する）" % bundle)
+    commit = read_commit_id(bundle)
+    try:
+        git("rev-parse", "--is-inside-work-tree")
+    except Exception:
+        fail("git の履歴が無いので、バンドルの作成元を確かめられない")
+    if subprocess.run(["git", "cat-file", "-e", commit + "^{commit}"], capture_output=True).returncode != 0:
+        fail("COMMIT_ID のコミット %s が、このリポジトリに無い" % commit[:12])
+    if subprocess.run(["git", "merge-base", "--is-ancestor", commit, "HEAD"], capture_output=True).returncode != 0:
+        fail("COMMIT_ID のコミット %s が、HEAD の祖先ではない（バンドルを作り直す）" % commit[:12])
+    allowed = {"docs/progress.md"}
+    changed = set(x for x in git("diff", "--name-only", "-z", commit, "HEAD").split("\0") if x)
+    dirty = set()
+    for rec in git("status", "--porcelain", "-z", "--untracked-files=all").split("\0"):
+        if rec:
+            dirty.add(rec[3:])
+    bad = sorted((changed | dirty) - allowed)
+    if bad:
+        fail("バンドルを作ったあとに変わったファイルがある（scripts/make-bundle.sh で作り直す）: %s" % ", ".join(bad[:8]))
+    print("作成元のコミット %s。そのあとに変わったのは docs/progress.md だけ" % commit[:12])
+
+def check_8_2(bundle, services_tsv, models_txt):
+    problems, notes = [], []
+    commit = read_commit_id(bundle)
+    files, odd = bundle_files(bundle)
+    if odd:
+        problems.append("通常のファイルでないものがある: %s" % ", ".join(odd[:5]))
+    tree = tree_at(commit)
+
+    # イメージ
+    rows = {}
+    tsv = os.path.join(bundle, "images", "images.tsv")
+    if not os.path.isfile(tsv):
+        problems.append("images/images.tsv（イメージの台帳）が無い")
+    else:
+        for line in open(tsv, encoding="utf-8"):
+            if line.startswith("#") or not line.strip():
+                continue
+            cols = line.rstrip("\n").split("\t")
+            if len(cols) != 4:
+                problems.append("台帳の行の項目が 4 つでない")
+                continue
+            rows[cols[0]] = {"ref": cols[1], "id": cols[2], "file": cols[3]}
+    want = []
+    for line in open(services_tsv, encoding="utf-8"):
+        c = line.rstrip("\n").split("\t")
+        if len(c) >= 4 and c[3] != "-":
+            want.append((c[0], c[3]))
+    if not want:
+        problems.append("compose.yaml からイメージを1件も読めなかった")
+    for svc, ref in want:
+        row = rows.get(svc)
+        if row is None:
+            problems.append("%s：台帳に行が無い" % svc)
+            continue
+        if row["ref"] != ref:
+            problems.append("%s：台帳の名称・タグ・ダイジェストが compose.yaml と違う" % svc)
+        if not re.fullmatch(r"[0-9a-f]{64}", row["id"]):
+            problems.append("%s：台帳のイメージ ID が 64 桁でない" % svc)
+        name_tag = ref.split("@", 1)[0]
+        if ":" not in name_tag.rsplit("/", 1)[-1]:
+            problems.append("%s：タグが無い" % svc)
+        path = os.path.join(bundle, row["file"])
+        if os.path.dirname(row["file"]) != "images" or not os.path.isfile(path) or os.path.getsize(path) == 0:
+            problems.append("%s：保存ファイル %s が無い（または空）" % (svc, row["file"]))
+            continue
+        try:
+            with tarfile.open(path) as tf:
+                mf = json.load(tf.extractfile("manifest.json"))
+            ids = [re.sub(r"\.json$", "", os.path.basename(m.get("Config", ""))).replace("sha256:", "") for m in mf]
+            tags = [t for m in mf for t in (m.get("RepoTags") or [])]
+            if row["id"] not in ids:
+                problems.append("%s：保存ファイルの中のイメージ ID が台帳と違う" % svc)
+            if name_tag not in tags:
+                problems.append("%s：保存ファイルに %s の名前が無い" % (svc, name_tag))
+        except Exception as e:
+            problems.append("%s：保存ファイルを読めない（%s）" % (svc, type(e).__name__))
+        if os.environ.get("STEP8_NO_PODMAN") != "1":
+            r = subprocess.run(["podman", "image", "inspect", ref, "--format", "{{.Id}}"], capture_output=True, text=True)
+            if r.returncode != 0:
+                problems.append("%s：開発機に %s のイメージが無い" % (svc, ref))
+            elif r.stdout.strip().splitlines()[-1] != row["id"]:
+                problems.append("%s：台帳のイメージ ID が、いまのイメージと違う（バンドルを作り直す）" % svc)
+    extra = sorted(set(rows) - set(s for s, _ in want))
+    if extra:
+        problems.append("台帳に、compose.yaml に無いサービスがある: %s" % ", ".join(extra))
+    notes.append("イメージ %d" % len(want))
+
+    # モデル
+    names = [x.strip() for x in open(models_txt, encoding="utf-8") if x.strip()]
+    if not names:
+        problems.append("取得済みのモデルを1件も読めなかった")
+    blobs = 0
+    for name in names:
+        model, _, tag = name.partition(":")
+        mpath = os.path.join(bundle, "models", "manifests", "registry.ollama.ai", "library", model, tag or "latest")
+        if not os.path.isfile(mpath):
+            problems.append("モデル %s：manifest が無い" % name)
+            continue
+        try:
+            m = json.load(open(mpath, encoding="utf-8"))
+            layers = [m["config"]] + list(m["layers"])
+        except Exception as e:
+            problems.append("モデル %s：manifest を読めない（%s）" % (name, type(e).__name__))
+            continue
+        for layer in layers:
+            bpath = os.path.join(bundle, "models", "blobs", layer["digest"].replace(":", "-"))
+            if not os.path.isfile(bpath):
+                problems.append("モデル %s：blob %s が無い" % (name, layer["digest"][7:19]))
+            elif os.path.getsize(bpath) != layer["size"]:
+                problems.append("モデル %s：blob %s の大きさが manifest と違う" % (name, layer["digest"][7:19]))
+            else:
+                blobs += 1
+    notes.append("モデル %d（blob %d）" % (len(names), blobs))
+
+    # podman-compose 本体と依存
+    lock = os.path.join(bundle, TOOLS_DIR, "requirements.lock")
+    wdir = os.path.join(bundle, TOOLS_DIR, "wheels")
+    if not os.path.isfile(lock):
+        problems.append("%s/requirements.lock が無い" % TOOLS_DIR)
+    else:
+        rel = TOOLS_DIR + "/requirements.lock"
+        if rel not in tree or git_blob_id(open(lock, "rb").read()) != tree[rel][1]:
+            problems.append("バンドルのロックが、リポジトリの %s と違う" % rel)
+        entries = parse_lock(lock)
+        wheels = sorted(os.listdir(wdir)) if os.path.isdir(wdir) else []
+        used = set()
+        lock_names = set(norm(n) for n, _, _ in entries)
+        for need in ("podman_compose", "python_dotenv", "pyyaml"):
+            if need not in lock_names:
+                problems.append("ロックに %s が無い" % need)
+        for name, ver, hashes in entries:
+            if not hashes:
+                problems.append("%s：ロックにハッシュが無い" % name)
+            prefix = "%s-%s-" % (norm(name), ver)
+            hit = [w for w in wheels if w.endswith(".whl") and norm(w.split("-")[0]) + "-" + w.split("-")[1] + "-" == prefix]
+            good = [w for w in hit if sha256_file(os.path.join(wdir, w)) in hashes]
+            if not good:
+                problems.append("%s %s：ロックのハッシュに合う wheel が無い" % (name, ver))
+            used.update(good)
+            if norm(name) == "python_dotenv" and version_tuple(ver) < DOTENV_MIN:
+                problems.append("python-dotenv が %s（1.2.5 以上にする。勧告 GHSA-3f4c-pq79-c39p）" % ver)
+        stray = sorted(set(wheels) - used)
+        if stray:
+            problems.append("ロックに無いファイルが wheels にある: %s" % ", ".join(stray[:5]))
+        notes.append("wheel %d（%s）" % (len(used), "、".join("%s %s" % (n, v) for n, v, _ in entries)))
+
+    # リポジトリ
+    rpath = os.path.join(bundle, "repo.tar")
+    if not os.path.isfile(rpath):
+        problems.append("repo.tar が無い")
+    else:
+        expect = dict((p, v) for p, v in tree.items() if p not in EVAL_SET)
+        seen = {}
+        inner_commit = None
+        with tarfile.open(rpath) as tf:
+            for ti in tf:
+                name = ti.name[2:] if ti.name.startswith("./") else ti.name
+                if ti.isdir() or ti.type == tarfile.XGLTYPE:
+                    continue
+                if not ti.isfile():
+                    problems.append("repo.tar に通常のファイルでないものがある: %s" % name)
+                    continue
+                data = tf.extractfile(ti).read()
+                if name == "COMMIT_ID":
+                    inner_commit = data.decode("utf-8", "replace").strip()
+                    continue
+                seen[name] = (git_blob_id(data), ti.mode)
+        missing = sorted(set(expect) - set(seen))
+        surplus = sorted(set(seen) - set(expect))
+        differ = sorted(p for p in expect if p in seen and seen[p][0] != expect[p][1])
+        noexec = sorted(p for p in expect if p in seen and expect[p][0] == "100755" and not seen[p][1] & 0o100)
+        if missing:
+            problems.append("repo.tar に無いファイルがある: %s" % ", ".join(missing[:5]))
+        if surplus:
+            problems.append("repo.tar に、作成元のコミットに無いファイルがある: %s" % ", ".join(surplus[:5]))
+        if differ:
+            problems.append("repo.tar の中身が、作成元のコミットと違う: %s" % ", ".join(differ[:5]))
+        if noexec:
+            problems.append("repo.tar で実行権限が落ちている: %s" % ", ".join(noexec[:5]))
+        if inner_commit != commit:
+            problems.append("repo.tar の中の COMMIT_ID が、バンドルの COMMIT_ID と違う（または無い）")
+        notes.append("リポジトリ %d ファイル" % len(seen))
+
+    # 直下のファイル
+    for top, rel in (("components.md", "components.md"), ("restore.sh", "scripts/restore.sh")):
+        p = os.path.join(bundle, top)
+        if not os.path.isfile(p):
+            problems.append("%s が無い" % top)
+        elif rel not in tree or git_blob_id(open(p, "rb").read()) != tree[rel][1]:
+            problems.append("バンドルの %s が、作成元のコミットの %s と違う" % (top, rel))
+    s = os.path.join(bundle, "SHA256SUMS")
+    if not os.path.isfile(s) or os.path.getsize(s) == 0:
+        problems.append("SHA256SUMS が無い（または空）")
+
+    if problems:
+        fail("；".join(problems[:10]) + ("（ほか %d 件）" % (len(problems) - 10) if len(problems) > 10 else ""))
+    print("、".join(notes) + "、COMMIT_ID、components.md、restore.sh、SHA256SUMS")
+
+def do_hash(bundle, out):
+    files, odd = bundle_files(bundle)
+    result = {"odd": odd, "files": {}}
+    for rel in files:
+        result["files"][rel] = sha256_file(os.path.join(bundle, rel))
+    json.dump(result, open(out, "w", encoding="utf-8"))
+
+def read_sums(bundle):
+    listed = {}
+    p = os.path.join(bundle, "SHA256SUMS")
+    if not os.path.isfile(p):
+        fail("SHA256SUMS が無い")
+    for n, line in enumerate(open(p, encoding="utf-8"), 1):
+        line = line.rstrip("\n")
+        m = re.fullmatch(r"([0-9a-f]{64})  (.+)", line)
+        if not m:
+            fail("SHA256SUMS の %d 行目を読めない" % n)
+        rel = m.group(2)
+        rel = rel[2:] if rel.startswith("./") else rel
+        if rel.startswith("/") or ".." in rel.split("/"):
+            fail("SHA256SUMS の %d 行目のパスが、バンドルの外を指している" % n)
+        if rel in listed:
+            fail("SHA256SUMS に同じパスが2回ある（%d 行目）" % n)
+        listed[rel] = m.group(1)
+    return listed
+
+def check_8_3(bundle, hashes_json):
+    got = json.load(open(hashes_json, encoding="utf-8"))
+    listed = read_sums(bundle)
+    actual = dict(got["files"])
+    actual.pop("SHA256SUMS", None)
+    problems = []
+    if got["odd"]:
+        problems.append("通常のファイルでないものがある: %s" % ", ".join(got["odd"][:5]))
+    missing = sorted(set(listed) - set(actual))
+    unlisted = sorted(set(actual) - set(listed))
+    differ = sorted(p for p in listed if p in actual and listed[p] != actual[p])
+    if not listed:
+        problems.append("SHA256SUMS が空")
+    if missing:
+        problems.append("SHA256SUMS にあるのに無いファイル %d 件: %s" % (len(missing), ", ".join(missing[:5])))
+    if unlisted:
+        problems.append("SHA256SUMS に載っていないファイル %d 件: %s" % (len(unlisted), ", ".join(unlisted[:5])))
+    if differ:
+        problems.append("ハッシュが一致しないファイル %d 件: %s" % (len(differ), ", ".join(differ[:5])))
+    if problems:
+        fail("；".join(problems))
+    total = sum(os.path.getsize(os.path.join(bundle, p)) for p in actual)
+    print("%d ファイル、計 %.1f GB" % (len(actual), total / 1e9))
+
+FORBIDDEN_DIRS = (("work",), ("data",), ("traces",), ("eval", "results"))
+
+def forbidden_name(rel):
+    parts = rel.split("/")
+    base = parts[-1].lower()
+    if base.endswith(".pdf"):
+        return "PDF"
+    if re.match(r"questions.*\.(jsonl|md)$", base) or rel in EVAL_SET:
+        return "評価セット"
+    for d in FORBIDDEN_DIRS:
+        for i in range(len(parts) - len(d)):
+            if tuple(parts[i:i + len(d)]) == d:
+                return "/".join(d) + "/ の中身"
+    return None
+
+def check_8_4(bundle, hashes_json):
+    got = json.load(open(hashes_json, encoding="utf-8"))
+    banned = {}
+    if os.path.isfile(MANIFEST):
+        for h in re.findall(r"^\s*sha256:\s*[\"']?([0-9a-f]{64})", open(MANIFEST, encoding="utf-8").read(), re.M):
+            banned[h] = "題材（manifest の SHA-256 と同じ中身）"
+    if not banned:
+        fail("manifest から題材の SHA-256 を1件も読めなかった")
+    n_eval = 0
+    for p in EVAL_SET:
+        if os.path.isfile(p):
+            banned[sha256_file(p)] = "評価セット（%s と同じ中身）" % p
+            n_eval += 1
+    problems = []
+    checked = 0
+    for rel, h in got["files"].items():
+        checked += 1
+        # バンドルの models/ は Ollama のモデル。名前の検査では、バンドル直下の区分（images、models、tools）を除いて見る
+        why = forbidden_name(rel)
+        if why:
+            problems.append("%s：%s" % (rel, why))
+        if h in banned:
+            problems.append("%s：%s" % (rel, banned[h]))
+    rpath = os.path.join(bundle, "repo.tar")
+    inner = 0
+    if os.path.isfile(rpath):
+        with tarfile.open(rpath) as tf:
+            for ti in tf:
+                if not ti.isfile():
+                    continue
+                inner += 1
+                name = ti.name[2:] if ti.name.startswith("./") else ti.name
+                why = forbidden_name(name)
+                if why:
+                    problems.append("repo.tar の %s：%s" % (name, why))
+                h = hashlib.sha256(tf.extractfile(ti).read()).hexdigest()
+                if h in banned:
+                    problems.append("repo.tar の %s：%s" % (name, banned[h]))
+    else:
+        problems.append("repo.tar が無い")
+    if problems:
+        fail("；".join(problems[:8]) + ("（ほか %d 件）" % (len(problems) - 8) if len(problems) > 8 else ""))
+    print("バンドルの %d ファイルと repo.tar の中の %d ファイルを、名前と中身のハッシュ（題材 %d、評価セット %d）で調べた"
+          % (checked, inner, len(banned) - n_eval, n_eval))
+
+def sections(text):
+    """見出し（# の並び）ごとに、(見出し, 次の同じ深さ以上の見出しまでの本文) を返す"""
+    lines = text.split("\n")
+    heads, fenced = [], False
+    for i, l in enumerate(lines):
+        if l.lstrip().startswith("```"):
+            fenced = not fenced      # コードの枠の中の「# ...」は、見出しではない
+            continue
+        m = None if fenced else re.match(r"^(#{1,6})\s+(.*)", l)
+        if m:
+            heads.append((i, len(m.group(1)), m.group(2).strip()))
+    out = []
+    for k, (i, depth, title) in enumerate(heads):
+        end = len(lines)
+        for j, d, _ in heads[k + 1:]:
+            if d <= depth:
+                end = j
+                break
+        out.append((title, "\n".join(lines[i + 1:end])))
+    return out
+
+def check_8_6(manual):
+    if not os.path.isfile(manual):
+        fail("%s が無い" % manual)
+    secs = sections(open(manual, encoding="utf-8").read())
+    problems = []
+    v = [b for t, b in secs if "復元の検証" in t]
+    if not v:
+        problems.append("見出しに「復元の検証」のある項が無い")
+    else:
+        body = v[0]
+        order = [("新しい WSL ディストリ", r"新しい\s*WSL\s*ディストリ"), ("ネットワークを切る", r"ネットワークを切"),
+                 ("restore.sh", r"restore\.sh"), ("題材", r"題材"), ("評価セット", r"評価セット"),
+                 ("podman compose up -d", r"podman compose up -d"), ("ingest.sh extract", r"scripts/ingest\.sh extract"),
+                 ("ingest.sh load", r"scripts/ingest\.sh load"), ("eval.sh run", r"scripts/eval\.sh run"),
+                 ("verify.sh step1〜5", r"scripts/verify\.sh step1 step2 step3 step4 step5")]
+        pos = 0
+        for label, pat in order:
+            m = re.compile(pat).search(body, pos)
+            if not m:
+                problems.append("「復元の検証」の項に、この順では「%s」が出てこない" % label)
+                break
+            pos = m.end()
+    w = [b for t, b in secs if "丸ごと" in t and "WSL" in t]
+    if not w:
+        problems.append("見出しに「WSL」と「丸ごと」のある項が無い")
+    else:
+        for need in ("wsl --export", "wsl --import"):
+            if need not in w[0]:
+                problems.append("WSL ディストリを丸ごと持ち込む項に「%s」が無い" % need)
+    if problems:
+        fail("；".join(problems))
+    print("「復元の検証」の項に 10 の手順が順に出ている。WSL ディストリを丸ごと持ち込む項がある")
+
+def check_8_7(manual, progress, limits):
+    for p in (manual, progress, limits):
+        if not os.path.isfile(p):
+            fail("%s が無い" % p)
+    ptext = open(progress, encoding="utf-8").read()
+    m = re.search(r"^## 手順書に書く項目\n(.*?)(?=^## |^---$)", ptext, re.S | re.M)
+    if not m:
+        fail("進捗メモに「手順書に書く項目」の節が無い")
+    items = []
+    for line in m.group(1).split("\n"):
+        c = [x.strip() for x in line.strip().strip("|").split("|")]
+        if line.startswith("|") and len(c) >= 2 and c[0] not in ("項目", "") and not set(c[0]) <= set("-: "):
+            items.append(c[0])
+    bullets = re.findall(r"^### (ステップ8で確かめること[^\n]*)", m.group(1), re.M)
+    if len(items) < 20:
+        fail("進捗メモの「手順書に書く項目」の表から読めた行が %d 件しか無い" % len(items))
+    mtext = open(manual, encoding="utf-8").read()
+    missing = [i for i in items if i not in mtext]
+    problems = []
+    if missing:
+        problems.append("手順書に無い項目 %d 件: %s" % (len(missing), "、".join(missing[:6])))
+    if not any("未確認" in t for t, _ in sections(mtext)):
+        problems.append("手順書に、見出しに「未確認」のある節が無い")
+    lsecs = [(t, b) for t, b in sections(open(limits, encoding="utf-8").read()) if "持ち込み" in t]
+    if not lsecs:
+        problems.append("既知の制限に、見出しに「持ち込み」のある章が無い")
+    elif "未確認" not in lsecs[0][0] + lsecs[0][1] or "9.3" not in lsecs[0][1]:
+        problems.append("既知の制限の持ち込みの章に、未確認の事項（指示書 9.3 の復元の検証）の記述が無い")
+    if problems:
+        fail("；".join(problems))
+    print("「手順書に書く項目」の %d 行が手順書にある。未確認の事項の節が、手順書と既知の制限にある" % len(items))
+
+try:
+    if sys.argv[1] == "hash":
+        do_hash(sys.argv[2], sys.argv[3])
+    elif sys.argv[1] == "check":
+        which = sys.argv[2]
+        a = sys.argv[3:]
+        {"8-1": check_8_1, "8-2": check_8_2, "8-3": check_8_3, "8-4": check_8_4,
+         "8-6": check_8_6, "8-7": check_8_7}[which](*a)
+    else:
+        fail("使い方の誤り")
+except SystemExit:
+    raise
+except Exception as e:
+    fail("検査の途中で失敗した: %s: %s" % (type(e).__name__, e))
+PY
+)"
+
+step8_check() {
+  local id="$1" title="$2" out
+  shift 2
+  if out="$(python3 -c "$STEP8_PY" check "$id" "$@" 2>&1)"; then
+    ok "$id" "${title}（$(one_line "$out")）"
+  else
+    ng "$id" "$title" "$out"
+  fi
+}
+
+# 8-5 の偽バンドルを作る（数 KB）。中身は意味のない文字列。
+step8_fake_bundle() {
+  local dir="$1"
+  mkdir -p "${dir}/images" "${dir}/models/blobs"
+  printf 'fake image\n' >"${dir}/images/a.tar"
+  printf 'fake blob 0123456789\n' >"${dir}/models/blobs/sha256-0000"
+  printf 'fake repo\n' >"${dir}/repo.tar"
+  printf '%040d\n' 0 >"${dir}/COMMIT_ID"
+  ( cd "$dir" && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum >SHA256SUMS )
+}
+
+step8() {
+  local tmp out rc t1 t2 t3 t4 t5 t6 t7 b case_name bad dest secs
+  echo "== ステップ8：持ち込み（完了条件6） =="
+
+  t1="scripts/make-bundle.sh が bundle/ を作る（いまのリポジトリから作ったもの）"
+  t2="バンドルに 9.1 の中身がそろっている"
+  t3="バンドルの全ファイルが SHA256SUMS と一致する"
+  t4="バンドルに、題材PDF・評価セット・中間ファイル・DBの中身・トレース・評価結果が入っていない"
+  t5="scripts/restore.sh が、中身を1つ壊したバンドルを拒否する"
+  t6="docs/持ち込み手順書.md に、9.3 の手順の項と、設定済みのWSLディストリを丸ごと持ち込む手順の項がある"
+  t7="手順書に「手順書に書く項目」がすべて入っている。まっさらな環境で未確認の事項が、手順書と既知の制限に書いてある"
+
+  tmp="$(mktemp -d)"
+  STEP8_TMP="$tmp"
+
+  # 8-1〜8-4 は、検証の外で作ったバンドル（bundle/）を調べる（13.2）
+  if [ ! -x scripts/make-bundle.sh ]; then
+    ng 8-1 "$t1" "scripts/make-bundle.sh が無い（または実行できない）"
+  elif ! has_git_history; then
+    ng 8-1 "$t1" "git の履歴が無いので、バンドルの作成元を確かめられない"
+  else
+    step8_check 8-1 "$t1" bundle
+  fi
+  if [ ! -d bundle ] || [ ! -f bundle/COMMIT_ID ]; then
+    ng 8-2 "$t2" "bundle/ が無い（scripts/make-bundle.sh を実行する）"
+    ng 8-3 "$t3" "bundle/ が無い"
+    ng 8-4 "$t4" "bundle/ が無い"
+  else
+    if ! has_git_history; then
+      ng 8-2 "$t2" "git の履歴が無いので、リポジトリの中身と照らせない"
+    elif ! out="$(podman exec ollama ollama list 2>&1)"; then
+      ng 8-2 "$t2" "ollama list が失敗した: ${out}"
+    else
+      printf '%s\n' "$out" | awk 'NR > 1 && $1 != "" { print $1 }' >"${tmp}/models.txt"
+      compose_service_table >"${tmp}/services.tsv"
+      step8_check 8-2 "$t2" bundle "${tmp}/services.tsv" "${tmp}/models.txt"
+    fi
+    secs="$(date +%s)"
+    if ! out="$(python3 -c "$STEP8_PY" hash bundle "${tmp}/hashes.json" 2>&1)"; then
+      ng 8-3 "$t3" "ハッシュを計算できなかった: ${out}"
+      ng 8-4 "$t4" "ハッシュを計算できなかった"
+    else
+      secs="$(( $(date +%s) - secs ))"
+      step8_check 8-3 "${t3}（計算に ${secs} 秒）" bundle "${tmp}/hashes.json"
+      step8_check 8-4 "$t4" bundle "${tmp}/hashes.json"
+    fi
+  fi
+
+  # 8-5 検証用の小さな偽バンドルで確かめる。本物のバンドルと復元先には触れない
+  if [ ! -x scripts/restore.sh ]; then
+    ng 8-5 "$t5" "scripts/restore.sh が無い（または実行できない）"
+  else
+    bad=""
+    b="${tmp}/fake-ok"; step8_fake_bundle "$b"
+    out="$(scripts/restore.sh --bundle "$b" --check-only 2>&1)"; rc=$?
+    [ "$rc" -eq 0 ] || bad="${bad}壊していない偽バンドルを拒否した（終了コード ${rc}）: $(one_line "$out")；"
+    for case_name in 1バイト変えた 1ファイル消した SHA256SUMSに無いファイルを足した; do
+      b="${tmp}/fake-${case_name}"; step8_fake_bundle "$b"
+      case "$case_name" in
+        1バイト変えた) printf 'fake blob 0123456780\n' >"${b}/models/blobs/sha256-0000" ;;
+        1ファイル消した) rm -f -- "${b}/images/a.tar" ;;
+        SHA256SUMSに無いファイルを足した) printf 'extra\n' >"${b}/models/extra.bin" ;;
+      esac
+      out="$(scripts/restore.sh --bundle "$b" --check-only 2>&1)"; rc=$?
+      [ "$rc" -ne 0 ] || bad="${bad}${case_name}偽バンドルを、--check-only が通した；"
+      dest="${tmp}/dest-${case_name}"
+      out="$(HOME="${tmp}/home" scripts/restore.sh --bundle "$b" --dest "$dest" 2>&1)"; rc=$?
+      [ "$rc" -ne 0 ] || bad="${bad}${case_name}偽バンドルで、復元が終了コード 0 で終わった；"
+      [ ! -e "$dest" ] || bad="${bad}${case_name}偽バンドルで、復元先が作られた；"
+      [ ! -e "${tmp}/home" ] || bad="${bad}${case_name}偽バンドルで、ホームに何かが書かれた；"
+    done
+    if [ -z "$bad" ]; then
+      ok 8-5 "${t5}（壊していない偽バンドルは通し、1バイト変えた・1ファイル消した・載っていないファイルを足した、の3通りを拒否。復元先は作られない）"
+    else
+      ng 8-5 "$t5" "$bad"
+    fi
+  fi
+
+  step8_check 8-6 "$t6" "docs/持ち込み手順書.md"
+  step8_check 8-7 "$t7" "docs/持ち込み手順書.md" docs/progress.md "docs/既知の制限.md"
+
+  rm -rf -- "$tmp"; STEP8_TMP=""
 }
 
 usage() {

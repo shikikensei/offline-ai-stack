@@ -1,0 +1,7 @@
+# podman-compose 本体と依存（ホスト側の単体ツール。開発機と持ち込み先の両方に、同じ版を入れる）。
+# ロックは scripts/lock.sh が作る（tools/podman-compose/requirements.lock。ハッシュつき）。
+# wheel の取得は scripts/setup-host.sh（開発機だけ）、導入は scripts/lib/install-podman-compose.py。
+# 版は scripts/lib/env.sh の PODMAN_COMPOSE_VERSION と同じにする（scripts/verify.sh の 7-5 が見る）。
+podman-compose==1.6.0
+# GHSA-3f4c-pq79-c39p の修正版（docs/progress.md の表の35）
+python-dotenv>=1.2.5

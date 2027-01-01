@@ -1,26 +1,36 @@
 #!/usr/bin/env bash
-# ホストの準備（1回だけ実行する）。
+# ホストの準備（開発機で、1回だけ実行する）。
 #
-#   1. podman-compose を版を指定して導入する（apt 版は古いので使わない）
+#   1. podman-compose 本体と依存を、ロックした版で導入する（apt 版は古いので使わない）
+#      - 版とハッシュは tools/podman-compose/requirements.lock（scripts/lock.sh が作る）
+#      - wheel を tools/podman-compose/wheels/ に取得する（PyPI への通信。ここだけ pip を使う）
+#      - 導入は scripts/lib/install-podman-compose.py（pip も pipx も使わない。持ち込み先と同じ方法）
 #   2. podman compose の実体を podman-compose に固定する設定を ~/.bashrc に追記する
 #
-# 前提：pipx が入っていること。ネットワーク接続が要る（PyPI から取得する）。
-# 持ち込み先では、このスクリプトの代わりに scripts/restore.sh を使う（ステップ8で作成）。
+# 前提：python3 と pip（`python3 -m pip`。取得にだけ使う）。ネットワーク接続が要る。
+# 持ち込み先では、このスクリプトの代わりにバンドルの restore.sh を使う（wheel はバンドルに入っている）。
 
 set -euo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/lib/env.sh"
 
+tools_dir="tools/podman-compose"
+lock="${tools_dir}/requirements.lock"
+wheels="${tools_dir}/wheels"
+
 echo "== 1. podman-compose ${PODMAN_COMPOSE_VERSION} の導入 =="
-if [ -x "${PODMAN_COMPOSE_PROVIDER}" ] \
-  && "${PODMAN_COMPOSE_PROVIDER}" --version 2>/dev/null | grep -q "podman-compose version ${PODMAN_COMPOSE_VERSION}\$"; then
-  echo "導入済み: ${PODMAN_COMPOSE_PROVIDER}"
-else
-  if ! command -v pipx >/dev/null 2>&1; then
-    echo "pipx が見つからない。先に 'sudo apt install pipx' で導入すること。" >&2
-    exit 1
-  fi
-  pipx install --force "podman-compose==${PODMAN_COMPOSE_VERSION}"
+if ! grep -qi "^podman-compose==${PODMAN_COMPOSE_VERSION} " "$lock"; then
+  echo "${lock} の podman-compose の版が、scripts/lib/env.sh の PODMAN_COMPOSE_VERSION（${PODMAN_COMPOSE_VERSION}）と違う" >&2
+  exit 1
 fi
+if python3 scripts/lib/install-podman-compose.py --wheels "$wheels" --lock "$lock" --verify-only >/dev/null 2>&1; then
+  echo "wheel は取得済み: ${wheels}"
+else
+  echo "wheel を取得する（PyPI）: ${wheels}"
+  rm -rf -- "$wheels"
+  mkdir -p "$wheels"
+  python3 -m pip download --require-hashes --no-deps --only-binary :all: --dest "$wheels" -r "$lock"
+fi
+python3 scripts/lib/install-podman-compose.py --wheels "$wheels" --lock "$lock"
 
 echo
 echo "== 2. ~/.bashrc への追記 =="

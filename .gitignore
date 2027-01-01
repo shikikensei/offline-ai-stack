@@ -24,3 +24,11 @@ __pycache__/
 *.pyc
 .venv/
 *:Zone.Identifier
+
+# podman-compose の wheel（scripts/setup-host.sh が取得する。バンドルには入れる）
+tools/*/wheels/
+
+# バンドルの作りかけ、持ち込み先だけにあるファイル
+bundle.tmp/
+compose.override.yaml
+/COMMIT_ID
