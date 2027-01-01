@@ -3995,31 +3995,49 @@ def check_8_2(bundle, services_tsv, models_txt):
         problems.append("台帳に、compose.yaml に無いサービスがある: %s" % ", ".join(extra))
     notes.append("イメージ %d" % len(want))
 
-    # モデル
+    # モデル（models.tar の中を読む。Ollama の保存場所には相対リンクがあるので、tar にまとめてある）
     names = [x.strip() for x in open(models_txt, encoding="utf-8") if x.strip()]
     if not names:
         problems.append("取得済みのモデルを1件も読めなかった")
     blobs = 0
-    for name in names:
-        model, _, tag = name.partition(":")
-        mpath = os.path.join(bundle, "models", "manifests", "registry.ollama.ai", "library", model, tag or "latest")
-        if not os.path.isfile(mpath):
-            problems.append("モデル %s：manifest が無い" % name)
-            continue
-        try:
-            m = json.load(open(mpath, encoding="utf-8"))
-            layers = [m["config"]] + list(m["layers"])
-        except Exception as e:
-            problems.append("モデル %s：manifest を読めない（%s）" % (name, type(e).__name__))
-            continue
-        for layer in layers:
-            bpath = os.path.join(bundle, "models", "blobs", layer["digest"].replace(":", "-"))
-            if not os.path.isfile(bpath):
-                problems.append("モデル %s：blob %s が無い" % (name, layer["digest"][7:19]))
-            elif os.path.getsize(bpath) != layer["size"]:
-                problems.append("モデル %s：blob %s の大きさが manifest と違う" % (name, layer["digest"][7:19]))
-            else:
-                blobs += 1
+    mtar = os.path.join(bundle, "models.tar")
+    if not os.path.isfile(mtar):
+        problems.append("models.tar が無い")
+    else:
+        with tarfile.open(mtar) as tf:
+            members = {}
+            for ti in tf:
+                name = ti.name[2:] if ti.name.startswith("./") else ti.name
+                if not (name == "models" or name.startswith("models/")) or ".." in name.split("/"):
+                    problems.append("models.tar に、models/ の外のパスがある: %s" % name)
+                if ti.issym():
+                    target = os.path.normpath(os.path.join(os.path.dirname(name), ti.linkname))
+                    if ti.linkname.startswith("/") or not target.startswith("models/"):
+                        problems.append("models.tar に、models/ の外を指すリンクがある: %s" % name)
+                elif not (ti.isfile() or ti.isdir()):
+                    problems.append("models.tar に、通常のファイル・ディレクトリ・リンクでないものがある: %s" % name)
+                members[name] = ti
+            for name in names:
+                model, _, tag = name.partition(":")
+                mpath = "models/manifests/registry.ollama.ai/library/%s/%s" % (model, tag or "latest")
+                ti = members.get(mpath)
+                if ti is None or not ti.isfile():
+                    problems.append("モデル %s：manifest が無い" % name)
+                    continue
+                try:
+                    m = json.load(tf.extractfile(ti))
+                    layers = [m["config"]] + list(m["layers"])
+                except Exception as e:
+                    problems.append("モデル %s：manifest を読めない（%s）" % (name, type(e).__name__))
+                    continue
+                for layer in layers:
+                    b = members.get("models/blobs/" + layer["digest"].replace(":", "-"))
+                    if b is None or not b.isfile():
+                        problems.append("モデル %s：blob %s が無い" % (name, layer["digest"][7:19]))
+                    elif b.size != layer["size"]:
+                        problems.append("モデル %s：blob %s の大きさが manifest と違う" % (name, layer["digest"][7:19]))
+                    else:
+                        blobs += 1
     notes.append("モデル %d（blob %d）" % (len(names), blobs))
 
     # podman-compose 本体と依存

@@ -275,7 +275,7 @@ bash <バンドル>/restore.sh --check-only            # 中身を SHA256SUMS �
 bash <バンドル>/restore.sh --dest ~/offline-ai-stack
 ```
 
-- **バンドルに入るもの**：`compose.yaml` の全イメージ、`models/`、podman-compose 本体と依存の wheel、リポジトリ（評価セットを除く）、作成元のコミット ID、`components.md`、`SHA256SUMS`。
+- **バンドルに入るもの**：`compose.yaml` の全イメージ、`models/`（`models.tar`）、podman-compose 本体と依存の wheel、リポジトリ（評価セットを除く）、作成元のコミット ID、`components.md`、`SHA256SUMS`。
 - **入らないもの**：題材の PDF、評価セット、中間ファイル、DB の中身、トレース、評価結果。題材と評価セットは別に運び、残りは持ち込み先で作り直す。
 - **持ち込み先で実行する検証**：`scripts/verify.sh step1 step2 step3 step4 step5`。
 - **まっさらな環境では、まだ確かめていない**（`docs/既知の制限.md` の7章、手順書の9章）。

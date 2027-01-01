@@ -12,7 +12,7 @@
 #   repo.tar                        リポジトリ（評価セットを除く。COMMIT_ID を添える）
 #   images/<サービス>.tar            compose.yaml の全イメージ（podman save。docker-archive）
 #   images/images.tsv               イメージの台帳（サービス、compose の指定、イメージ ID、ファイル）
-#   models/                         Ollama のモデルの保存場所を丸ごと
+#   models.tar                      Ollama のモデルの保存場所（models/）を丸ごと。中に相対リンクがあるので、tar にまとめる
 #   tools/podman-compose/           podman-compose 本体と依存の wheel と、ロックファイル
 #
 # 入れないもの：題材の PDF、評価セット、中間ファイル、DB の中身、トレース、評価結果（別に運ぶ・持ち込み先で作る）。
@@ -100,7 +100,19 @@ while IFS=$'\t' read -r svc ref; do
 done <"${tmp}/images.in"
 
 [ -d models/blobs ] && [ -d models/manifests ] || die "models/ にモデルが無い"
-[ -z "$(find models ! -type f ! -type d -print -quit)" ] || die "models/ に、通常のファイルでないものがある"
+# models/ には、Ollama が作る相対リンク（manifests-v2 → blobs）がある。外を指すリンクが無いことだけを見る
+while IFS= read -r -d '' link; do
+  target="$(readlink "$link")"
+  case "$target" in
+    /*) die "models/ に、絶対パスのリンクがある: ${link}" ;;
+  esac
+  resolved="$(realpath -m "$(dirname "$link")/${target}")"
+  case "$resolved" in
+    "${REPO_ROOT}/models/"*) ;;
+    *) die "models/ に、models/ の外を指すリンクがある: ${link}" ;;
+  esac
+done < <(find models -type l -print0)
+[ -z "$(find models ! -type f ! -type d ! -type l -print -quit)" ] || die "models/ に、通常のファイル・ディレクトリ・リンクでないものがある"
 models_kb="$(du -sk models | awk '{ print $1 }')"
 need_kb=$((need_kb + models_kb + 10240))
 avail_kb="$(df -Pk . | awk 'NR == 2 { print $4 }')"
@@ -118,8 +130,8 @@ while IFS=$'\t' read -r svc ref id file; do
 done <"${tmp}/images.tsv"
 cp "${tmp}/images.tsv" "${work}/images/images.tsv"
 
-echo "== モデルを写す"
-cp -a models "${work}/models"
+echo "== モデルをまとめる（models.tar）"
+tar --create --file "${work}/models.tar" --owner=0 --group=0 --numeric-owner models
 
 echo "== podman-compose の wheel"
 cp -a "${tools_dir}/wheels" "${work}/${tools_dir}/wheels"
@@ -148,5 +160,5 @@ mv "$work" "$out"
 echo
 echo "作った: ${out}/（$(du -sh "$out" | awk '{ print $1 }')、$(wc -l <"${out}/SHA256SUMS") ファイル、$(( $(date +%s) - started )) 秒）"
 echo "作成元のコミット: ${commit}"
-du -sh "${out}/images" "${out}/models" "${out}/repo.tar" "${out}/${tools_dir}" | sed 's/^/  /'
+du -sh "${out}/images" "${out}/models.tar" "${out}/repo.tar" "${out}/${tools_dir}" | sed 's/^/  /'
 echo "確かめる: scripts/verify.sh step8"

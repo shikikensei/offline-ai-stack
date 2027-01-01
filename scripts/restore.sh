@@ -11,7 +11,7 @@
 #   3. イメージを読み込み、イメージ ID を台帳（images/images.tsv）と照らす。
 #      レジストリから取得したイメージは、保存・読み込みでダイジェストが引き継がれないので、
 #      復元先に compose.override.yaml（タグだけで指す）を書く。compose.yaml は変えない
-#   4. モデル（models/）を復元先に写す
+#   4. モデル（models.tar）を復元先の models/ に展開する
 #   5. podman-compose を wheel から導入する（pip は使わない）
 #   6. ~/.bashrc に、podman compose の実体を podman-compose に固定する1行を足す（既にあれば何もしない）
 #
@@ -109,10 +109,9 @@ check_bundle
 
 # ---- 復元の前に確かめること（ここまで、何も書いていない） ----
 command -v podman >/dev/null 2>&1 || die "podman が見つからない（前提ソフト）"
-for f in repo.tar COMMIT_ID components.md images/images.tsv tools/podman-compose/requirements.lock; do
+for f in repo.tar models.tar COMMIT_ID components.md images/images.tsv tools/podman-compose/requirements.lock; do
   [ -f "${bundle}/${f}" ] || die "バンドルに ${f} が無い"
 done
-[ -d "${bundle}/models" ] || die "バンドルに models/ が無い"
 [ -d "${bundle}/tools/podman-compose/wheels" ] || die "バンドルに tools/podman-compose/wheels/ が無い"
 python3 - "${bundle}/tools/podman-compose" <<'PY' || die "この機械の python3 で使える wheel がバンドルに無い"
 import os, sys
@@ -176,9 +175,14 @@ if [ -n "$override_body" ]; then
 fi
 
 # ---- 4. モデル ----
-echo "== モデルを写す: ${dest}/models（大きいので、数分かかる）"
+echo "== モデルを展開する: ${dest}/models（大きいので、数分かかる）"
 [ ! -e "${dest}/models" ] || die "復元先に models/ が既にある"
-cp -a "${bundle}/models" "${dest}/models"
+# models.tar の中が models/ の下だけであること（外へ展開させない）
+if tar -tf "${bundle}/models.tar" | grep -qvE '^models(/|$)' || tar -tf "${bundle}/models.tar" | grep -qE '(^|/)\.\.(/|$)'; then
+  die "models.tar に、models/ の外のパスがある"
+fi
+tar -xf "${bundle}/models.tar" -C "$dest"
+[ -d "${dest}/models/blobs" ] || die "展開した models/ に blobs/ が無い"
 
 # ---- 5. podman-compose ----
 echo "== podman-compose を導入する"
