@@ -68,7 +68,7 @@
       "name": "docker.io/ollama/ollama",
       "tag": "0.40.22",
       "license": "MIT",
-      "conditions": "イメージには、土台の OS と GPU 用のライブラリも入っている（個々のライセンスは調べていない。コンテナとして使うだけ）",
+      "conditions": "NVIDIA の GPU 用ライブラリを含む。無改変のイメージとして、コンテナで使うだけ（中身を取り出さない・作り直さない）。イメージの中で確かめた名前（/usr/lib/ollama の cuda_v12・cuda_v13・mlx_cuda_v13）：libcudart、libcublas、libcublasLt、libnvJitLink、libcudnn（9.29.0）、libcufft、libcusolver、libcusparse、libnccl。これらの使用許諾の文書（NVIDIA の CUDA・cuDNN の使用許諾）は、イメージの中に見つからなかった。ライセンスの中身は確かめられていない。イメージの中にあるライセンス文書は /usr/lib/ollama の直下（CUDNN_LICENSE.txt＝NVIDIA の著作権表示の付いた MIT 形式の短い文面、CUTLASS_LICENSE.txt＝BSD-3-Clause、NVTX3_LICENSE.txt＝Apache-2.0 と LLVM の例外、ほかに llama.cpp・MLX・Go などのもの）。土台は Ubuntu 24.04 で、OS のパッケージ（Vulkan・Mesa を含む）と、同梱の libgomp・libgfortran・libquadmath・OpenBLAS のライセンスは、個々には調べていない",
       "source": "公式リポジトリ ollama/ollama のタグ v0.40.22 の LICENSE",
       "checked": "2027-01-01"
     },
