@@ -587,7 +587,8 @@ def render(facts, known):
                 lic, verdict = CHECK, rep.verdict(wh, s["package"], CHECK, "対応表に無い")
             else:
                 lic = e["license"]
-                verdict = OK + ("（コンテナとして使うだけ。自作コードから import しない）" if e.get("no_import") else "（土台のイメージの中身）")
+                # この表は、ライセンスを判定していない（copyright の表記を写すだけ。docs/progress.md の表の37）
+                verdict = "判定していない（" + ("自作コードから import しない標準モジュールのリンク先" if e.get("no_import") else "土台のイメージの中身") + "）"
             mods = s.get("modules", [])
             shown = "、".join(mods) if len(mods) <= 6 else "%s ほか（%d 個）" % ("、".join(mods[:3]), len(mods))
             stdlib_rows.append([s["package"], s.get("version", ""), lic, verdict, shown])
@@ -675,8 +676,11 @@ def render(facts, known):
         else:
             L += ["無い。", ""]
         L += ["### Python 本体と標準モジュールのリンク先：%s" % im["service"], "",
-              "土台のイメージの中身。ライセンスの欄は、Debian のパッケージの copyright の表記。"
-              "「自作コードから import しない」と書いたものは、標準モジュール `readline`・`dbm`・`nis` のリンク先。", ""]
+              "土台のイメージの中身。**この表は、ライセンスを判定していない**（決まりに合うかを見ていない）。"
+              "ライセンスの欄は、Debian のパッケージの copyright の表記を写しただけで、個別には読んでいないものもある。"
+              "要確認・不適合の件数にも数えていない（`docs/既知の制限.md` の6章）。"
+              "「自作コードから import しない」と書いたものは、標準モジュール `readline`・`dbm`・`nis` のリンク先"
+              "（import しないことは、検査では確かめていない）。", ""]
         if stdlib_rows:
             rep.table(["Debian パッケージ", "版", "ライセンス（copyright の表記）", "判定", "リンクしているモジュール"], stdlib_rows)
         else:

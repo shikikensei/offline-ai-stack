@@ -72,32 +72,32 @@ wheel に同梱された共有ライブラリ（Python の拡張モジュール�
 
 ### Python 本体と標準モジュールのリンク先：rag-api
 
-土台のイメージの中身。ライセンスの欄は、Debian のパッケージの copyright の表記。「自作コードから import しない」と書いたものは、標準モジュール `readline`・`dbm`・`nis` のリンク先。
+土台のイメージの中身。**この表は、ライセンスを判定していない**（決まりに合うかを見ていない）。ライセンスの欄は、Debian のパッケージの copyright の表記を写しただけで、個別には読んでいないものもある。要確認・不適合の件数にも数えていない（`docs/既知の制限.md` の6章）。「自作コードから import しない」と書いたものは、標準モジュール `readline`・`dbm`・`nis` のリンク先（import しないことは、検査では確かめていない）。
 
 | Debian パッケージ | 版 | ライセンス（copyright の表記） | 判定 | リンクしているモジュール |
 |---|---|---|---|---|
-| libbz2-1.0 | 1.0.8-5+b1 | BSD-variant（bzip2 のライセンス） | 可（土台のイメージの中身） | _bz2 |
-| libc6 | 2.36-9+deb12u14 | LGPL-2.1 以降 | 可（土台のイメージの中身） | _asyncio、_bisect、_blake2 ほか（77 個） |
-| libcom-err2 | 1.47.0-2+b2 | GPL-2（元のソース一式の表記） | 可（コンテナとして使うだけ。自作コードから import しない） | nis |
-| libcrypt1 | 1:4.4.33-2 | License 欄が無い（本文に LGPL・GPL・パブリックドメインの語。個別には読んでいない） | 可（土台のイメージの中身） | _crypt |
-| libdb5.3 | 5.3.28+dfsg2-1 | Sleepycat and BSD-3-clause | 可（コンテナとして使うだけ。自作コードから import しない） | _dbm |
-| libffi8 | 3.4.4-1 | Expat（MIT） | 可（土台のイメージの中身） | _ctypes |
-| libgdbm6 | 1.23-3 | GPL-3+ | 可（コンテナとして使うだけ。自作コードから import しない） | _gdbm |
-| libgssapi-krb5-2 | 1.20.1-2+deb12u5 | License 欄が無い（個別には読んでいない） | 可（コンテナとして使うだけ。自作コードから import しない） | nis |
-| libk5crypto3 | 1.20.1-2+deb12u5 | License 欄が無い（個別には読んでいない） | 可（コンテナとして使うだけ。自作コードから import しない） | nis |
-| libkeyutils1 | 1.6.3-2 | GPL-2+（ライブラリ本体は LGPL-2+） | 可（コンテナとして使うだけ。自作コードから import しない） | nis |
-| libkrb5-3 | 1.20.1-2+deb12u5 | License 欄が無い（BSD 形式と MIT 形式の許諾文が中心。GPL に触れる箇所がある。個別には読んでいない） | 可（コンテナとして使うだけ。自作コードから import しない） | nis |
-| libkrb5support0 | 1.20.1-2+deb12u5 | License 欄が無い（個別には読んでいない） | 可（コンテナとして使うだけ。自作コードから import しない） | nis |
-| liblzma5 | 5.4.1-1+deb12u2 | PD（パブリックドメイン） | 可（土台のイメージの中身） | _lzma |
-| libncursesw6 | 6.4-4 | MIT/X11 | 可（土台のイメージの中身） | _curses、_curses_panel |
-| libnsl2 | 1.3.0-2 | LGPL-2.1+ と LGPL-2.1、一部が BSD-3-clause | 可（土台のイメージの中身） | nis |
-| libreadline8 | 8.2-1.3 | GPL-3+ | 可（コンテナとして使うだけ。自作コードから import しない） | readline |
-| libsqlite3-0 | 3.40.1-2+deb12u2 | public-domain | 可（土台のイメージの中身） | _sqlite3 |
-| libssl3 | 3.0.22-1~deb12u2 | Apache-2.0 | 可（土台のイメージの中身） | _hashlib、_ssl |
-| libtinfo6 | 6.4-4 | MIT/X11 | 可（土台のイメージの中身） | _curses、_curses_panel、readline |
-| libtirpc3 | 1.3.3+ds-1 | BSD-3-Clause | 可（土台のイメージの中身） | nis |
-| libuuid1 | 2.38.1-5+deb12u3 | BSD-3-clause | 可（土台のイメージの中身） | _uuid |
-| zlib1g | 1:1.2.13.dfsg-1 | Zlib | 可（土台のイメージの中身） | binascii、zlib |
+| libbz2-1.0 | 1.0.8-5+b1 | BSD-variant（bzip2 のライセンス） | 判定していない（土台のイメージの中身） | _bz2 |
+| libc6 | 2.36-9+deb12u14 | LGPL-2.1 以降 | 判定していない（土台のイメージの中身） | _asyncio、_bisect、_blake2 ほか（77 個） |
+| libcom-err2 | 1.47.0-2+b2 | GPL-2（元のソース一式の表記） | 判定していない（自作コードから import しない標準モジュールのリンク先） | nis |
+| libcrypt1 | 1:4.4.33-2 | License 欄が無い（本文に LGPL・GPL・パブリックドメインの語。個別には読んでいない） | 判定していない（土台のイメージの中身） | _crypt |
+| libdb5.3 | 5.3.28+dfsg2-1 | Sleepycat and BSD-3-clause | 判定していない（自作コードから import しない標準モジュールのリンク先） | _dbm |
+| libffi8 | 3.4.4-1 | Expat（MIT） | 判定していない（土台のイメージの中身） | _ctypes |
+| libgdbm6 | 1.23-3 | GPL-3+ | 判定していない（自作コードから import しない標準モジュールのリンク先） | _gdbm |
+| libgssapi-krb5-2 | 1.20.1-2+deb12u5 | License 欄が無い（個別には読んでいない） | 判定していない（自作コードから import しない標準モジュールのリンク先） | nis |
+| libk5crypto3 | 1.20.1-2+deb12u5 | License 欄が無い（個別には読んでいない） | 判定していない（自作コードから import しない標準モジュールのリンク先） | nis |
+| libkeyutils1 | 1.6.3-2 | GPL-2+（ライブラリ本体は LGPL-2+） | 判定していない（自作コードから import しない標準モジュールのリンク先） | nis |
+| libkrb5-3 | 1.20.1-2+deb12u5 | License 欄が無い（BSD 形式と MIT 形式の許諾文が中心。GPL に触れる箇所がある。個別には読んでいない） | 判定していない（自作コードから import しない標準モジュールのリンク先） | nis |
+| libkrb5support0 | 1.20.1-2+deb12u5 | License 欄が無い（個別には読んでいない） | 判定していない（自作コードから import しない標準モジュールのリンク先） | nis |
+| liblzma5 | 5.4.1-1+deb12u2 | PD（パブリックドメイン） | 判定していない（土台のイメージの中身） | _lzma |
+| libncursesw6 | 6.4-4 | MIT/X11 | 判定していない（土台のイメージの中身） | _curses、_curses_panel |
+| libnsl2 | 1.3.0-2 | LGPL-2.1+ と LGPL-2.1、一部が BSD-3-clause | 判定していない（土台のイメージの中身） | nis |
+| libreadline8 | 8.2-1.3 | GPL-3+ | 判定していない（自作コードから import しない標準モジュールのリンク先） | readline |
+| libsqlite3-0 | 3.40.1-2+deb12u2 | public-domain | 判定していない（土台のイメージの中身） | _sqlite3 |
+| libssl3 | 3.0.22-1~deb12u2 | Apache-2.0 | 判定していない（土台のイメージの中身） | _hashlib、_ssl |
+| libtinfo6 | 6.4-4 | MIT/X11 | 判定していない（土台のイメージの中身） | _curses、_curses_panel、readline |
+| libtirpc3 | 1.3.3+ds-1 | BSD-3-Clause | 判定していない（土台のイメージの中身） | nis |
+| libuuid1 | 2.38.1-5+deb12u3 | BSD-3-clause | 判定していない（土台のイメージの中身） | _uuid |
+| zlib1g | 1:1.2.13.dfsg-1 | Zlib | 判定していない（土台のイメージの中身） | binascii、zlib |
 
 ## Python パッケージ：ingest
 
@@ -150,32 +150,32 @@ wheel に同梱された共有ライブラリ（Python の拡張モジュール�
 
 ### Python 本体と標準モジュールのリンク先：ingest
 
-土台のイメージの中身。ライセンスの欄は、Debian のパッケージの copyright の表記。「自作コードから import しない」と書いたものは、標準モジュール `readline`・`dbm`・`nis` のリンク先。
+土台のイメージの中身。**この表は、ライセンスを判定していない**（決まりに合うかを見ていない）。ライセンスの欄は、Debian のパッケージの copyright の表記を写しただけで、個別には読んでいないものもある。要確認・不適合の件数にも数えていない（`docs/既知の制限.md` の6章）。「自作コードから import しない」と書いたものは、標準モジュール `readline`・`dbm`・`nis` のリンク先（import しないことは、検査では確かめていない）。
 
 | Debian パッケージ | 版 | ライセンス（copyright の表記） | 判定 | リンクしているモジュール |
 |---|---|---|---|---|
-| libbz2-1.0 | 1.0.8-5+b1 | BSD-variant（bzip2 のライセンス） | 可（土台のイメージの中身） | _bz2 |
-| libc6 | 2.36-9+deb12u14 | LGPL-2.1 以降 | 可（土台のイメージの中身） | _asyncio、_bisect、_blake2 ほか（77 個） |
-| libcom-err2 | 1.47.0-2+b2 | GPL-2（元のソース一式の表記） | 可（コンテナとして使うだけ。自作コードから import しない） | nis |
-| libcrypt1 | 1:4.4.33-2 | License 欄が無い（本文に LGPL・GPL・パブリックドメインの語。個別には読んでいない） | 可（土台のイメージの中身） | _crypt |
-| libdb5.3 | 5.3.28+dfsg2-1 | Sleepycat and BSD-3-clause | 可（コンテナとして使うだけ。自作コードから import しない） | _dbm |
-| libffi8 | 3.4.4-1 | Expat（MIT） | 可（土台のイメージの中身） | _ctypes |
-| libgdbm6 | 1.23-3 | GPL-3+ | 可（コンテナとして使うだけ。自作コードから import しない） | _gdbm |
-| libgssapi-krb5-2 | 1.20.1-2+deb12u5 | License 欄が無い（個別には読んでいない） | 可（コンテナとして使うだけ。自作コードから import しない） | nis |
-| libk5crypto3 | 1.20.1-2+deb12u5 | License 欄が無い（個別には読んでいない） | 可（コンテナとして使うだけ。自作コードから import しない） | nis |
-| libkeyutils1 | 1.6.3-2 | GPL-2+（ライブラリ本体は LGPL-2+） | 可（コンテナとして使うだけ。自作コードから import しない） | nis |
-| libkrb5-3 | 1.20.1-2+deb12u5 | License 欄が無い（BSD 形式と MIT 形式の許諾文が中心。GPL に触れる箇所がある。個別には読んでいない） | 可（コンテナとして使うだけ。自作コードから import しない） | nis |
-| libkrb5support0 | 1.20.1-2+deb12u5 | License 欄が無い（個別には読んでいない） | 可（コンテナとして使うだけ。自作コードから import しない） | nis |
-| liblzma5 | 5.4.1-1+deb12u2 | PD（パブリックドメイン） | 可（土台のイメージの中身） | _lzma |
-| libncursesw6 | 6.4-4 | MIT/X11 | 可（土台のイメージの中身） | _curses、_curses_panel |
-| libnsl2 | 1.3.0-2 | LGPL-2.1+ と LGPL-2.1、一部が BSD-3-clause | 可（土台のイメージの中身） | nis |
-| libreadline8 | 8.2-1.3 | GPL-3+ | 可（コンテナとして使うだけ。自作コードから import しない） | readline |
-| libsqlite3-0 | 3.40.1-2+deb12u2 | public-domain | 可（土台のイメージの中身） | _sqlite3 |
-| libssl3 | 3.0.22-1~deb12u2 | Apache-2.0 | 可（土台のイメージの中身） | _hashlib、_ssl |
-| libtinfo6 | 6.4-4 | MIT/X11 | 可（土台のイメージの中身） | _curses、_curses_panel、readline |
-| libtirpc3 | 1.3.3+ds-1 | BSD-3-Clause | 可（土台のイメージの中身） | nis |
-| libuuid1 | 2.38.1-5+deb12u3 | BSD-3-clause | 可（土台のイメージの中身） | _uuid |
-| zlib1g | 1:1.2.13.dfsg-1 | Zlib | 可（土台のイメージの中身） | binascii、zlib |
+| libbz2-1.0 | 1.0.8-5+b1 | BSD-variant（bzip2 のライセンス） | 判定していない（土台のイメージの中身） | _bz2 |
+| libc6 | 2.36-9+deb12u14 | LGPL-2.1 以降 | 判定していない（土台のイメージの中身） | _asyncio、_bisect、_blake2 ほか（77 個） |
+| libcom-err2 | 1.47.0-2+b2 | GPL-2（元のソース一式の表記） | 判定していない（自作コードから import しない標準モジュールのリンク先） | nis |
+| libcrypt1 | 1:4.4.33-2 | License 欄が無い（本文に LGPL・GPL・パブリックドメインの語。個別には読んでいない） | 判定していない（土台のイメージの中身） | _crypt |
+| libdb5.3 | 5.3.28+dfsg2-1 | Sleepycat and BSD-3-clause | 判定していない（自作コードから import しない標準モジュールのリンク先） | _dbm |
+| libffi8 | 3.4.4-1 | Expat（MIT） | 判定していない（土台のイメージの中身） | _ctypes |
+| libgdbm6 | 1.23-3 | GPL-3+ | 判定していない（自作コードから import しない標準モジュールのリンク先） | _gdbm |
+| libgssapi-krb5-2 | 1.20.1-2+deb12u5 | License 欄が無い（個別には読んでいない） | 判定していない（自作コードから import しない標準モジュールのリンク先） | nis |
+| libk5crypto3 | 1.20.1-2+deb12u5 | License 欄が無い（個別には読んでいない） | 判定していない（自作コードから import しない標準モジュールのリンク先） | nis |
+| libkeyutils1 | 1.6.3-2 | GPL-2+（ライブラリ本体は LGPL-2+） | 判定していない（自作コードから import しない標準モジュールのリンク先） | nis |
+| libkrb5-3 | 1.20.1-2+deb12u5 | License 欄が無い（BSD 形式と MIT 形式の許諾文が中心。GPL に触れる箇所がある。個別には読んでいない） | 判定していない（自作コードから import しない標準モジュールのリンク先） | nis |
+| libkrb5support0 | 1.20.1-2+deb12u5 | License 欄が無い（個別には読んでいない） | 判定していない（自作コードから import しない標準モジュールのリンク先） | nis |
+| liblzma5 | 5.4.1-1+deb12u2 | PD（パブリックドメイン） | 判定していない（土台のイメージの中身） | _lzma |
+| libncursesw6 | 6.4-4 | MIT/X11 | 判定していない（土台のイメージの中身） | _curses、_curses_panel |
+| libnsl2 | 1.3.0-2 | LGPL-2.1+ と LGPL-2.1、一部が BSD-3-clause | 判定していない（土台のイメージの中身） | nis |
+| libreadline8 | 8.2-1.3 | GPL-3+ | 判定していない（自作コードから import しない標準モジュールのリンク先） | readline |
+| libsqlite3-0 | 3.40.1-2+deb12u2 | public-domain | 判定していない（土台のイメージの中身） | _sqlite3 |
+| libssl3 | 3.0.22-1~deb12u2 | Apache-2.0 | 判定していない（土台のイメージの中身） | _hashlib、_ssl |
+| libtinfo6 | 6.4-4 | MIT/X11 | 判定していない（土台のイメージの中身） | _curses、_curses_panel、readline |
+| libtirpc3 | 1.3.3+ds-1 | BSD-3-Clause | 判定していない（土台のイメージの中身） | nis |
+| libuuid1 | 2.38.1-5+deb12u3 | BSD-3-clause | 判定していない（土台のイメージの中身） | _uuid |
+| zlib1g | 1:1.2.13.dfsg-1 | Zlib | 判定していない（土台のイメージの中身） | binascii、zlib |
 
 ## Python パッケージ：eval
 
@@ -319,32 +319,32 @@ wheel に同梱された共有ライブラリ（Python の拡張モジュール�
 
 ### Python 本体と標準モジュールのリンク先：eval
 
-土台のイメージの中身。ライセンスの欄は、Debian のパッケージの copyright の表記。「自作コードから import しない」と書いたものは、標準モジュール `readline`・`dbm`・`nis` のリンク先。
+土台のイメージの中身。**この表は、ライセンスを判定していない**（決まりに合うかを見ていない）。ライセンスの欄は、Debian のパッケージの copyright の表記を写しただけで、個別には読んでいないものもある。要確認・不適合の件数にも数えていない（`docs/既知の制限.md` の6章）。「自作コードから import しない」と書いたものは、標準モジュール `readline`・`dbm`・`nis` のリンク先（import しないことは、検査では確かめていない）。
 
 | Debian パッケージ | 版 | ライセンス（copyright の表記） | 判定 | リンクしているモジュール |
 |---|---|---|---|---|
-| libbz2-1.0 | 1.0.8-5+b1 | BSD-variant（bzip2 のライセンス） | 可（土台のイメージの中身） | _bz2 |
-| libc6 | 2.36-9+deb12u14 | LGPL-2.1 以降 | 可（土台のイメージの中身） | _asyncio、_bisect、_blake2 ほか（77 個） |
-| libcom-err2 | 1.47.0-2+b2 | GPL-2（元のソース一式の表記） | 可（コンテナとして使うだけ。自作コードから import しない） | nis |
-| libcrypt1 | 1:4.4.33-2 | License 欄が無い（本文に LGPL・GPL・パブリックドメインの語。個別には読んでいない） | 可（土台のイメージの中身） | _crypt |
-| libdb5.3 | 5.3.28+dfsg2-1 | Sleepycat and BSD-3-clause | 可（コンテナとして使うだけ。自作コードから import しない） | _dbm |
-| libffi8 | 3.4.4-1 | Expat（MIT） | 可（土台のイメージの中身） | _ctypes |
-| libgdbm6 | 1.23-3 | GPL-3+ | 可（コンテナとして使うだけ。自作コードから import しない） | _gdbm |
-| libgssapi-krb5-2 | 1.20.1-2+deb12u5 | License 欄が無い（個別には読んでいない） | 可（コンテナとして使うだけ。自作コードから import しない） | nis |
-| libk5crypto3 | 1.20.1-2+deb12u5 | License 欄が無い（個別には読んでいない） | 可（コンテナとして使うだけ。自作コードから import しない） | nis |
-| libkeyutils1 | 1.6.3-2 | GPL-2+（ライブラリ本体は LGPL-2+） | 可（コンテナとして使うだけ。自作コードから import しない） | nis |
-| libkrb5-3 | 1.20.1-2+deb12u5 | License 欄が無い（BSD 形式と MIT 形式の許諾文が中心。GPL に触れる箇所がある。個別には読んでいない） | 可（コンテナとして使うだけ。自作コードから import しない） | nis |
-| libkrb5support0 | 1.20.1-2+deb12u5 | License 欄が無い（個別には読んでいない） | 可（コンテナとして使うだけ。自作コードから import しない） | nis |
-| liblzma5 | 5.4.1-1+deb12u2 | PD（パブリックドメイン） | 可（土台のイメージの中身） | _lzma |
-| libncursesw6 | 6.4-4 | MIT/X11 | 可（土台のイメージの中身） | _curses、_curses_panel |
-| libnsl2 | 1.3.0-2 | LGPL-2.1+ と LGPL-2.1、一部が BSD-3-clause | 可（土台のイメージの中身） | nis |
-| libreadline8 | 8.2-1.3 | GPL-3+ | 可（コンテナとして使うだけ。自作コードから import しない） | readline |
-| libsqlite3-0 | 3.40.1-2+deb12u2 | public-domain | 可（土台のイメージの中身） | _sqlite3 |
-| libssl3 | 3.0.22-1~deb12u2 | Apache-2.0 | 可（土台のイメージの中身） | _hashlib、_ssl |
-| libtinfo6 | 6.4-4 | MIT/X11 | 可（土台のイメージの中身） | _curses、_curses_panel、readline |
-| libtirpc3 | 1.3.3+ds-1 | BSD-3-Clause | 可（土台のイメージの中身） | nis |
-| libuuid1 | 2.38.1-5+deb12u3 | BSD-3-clause | 可（土台のイメージの中身） | _uuid |
-| zlib1g | 1:1.2.13.dfsg-1 | Zlib | 可（土台のイメージの中身） | binascii、zlib |
+| libbz2-1.0 | 1.0.8-5+b1 | BSD-variant（bzip2 のライセンス） | 判定していない（土台のイメージの中身） | _bz2 |
+| libc6 | 2.36-9+deb12u14 | LGPL-2.1 以降 | 判定していない（土台のイメージの中身） | _asyncio、_bisect、_blake2 ほか（77 個） |
+| libcom-err2 | 1.47.0-2+b2 | GPL-2（元のソース一式の表記） | 判定していない（自作コードから import しない標準モジュールのリンク先） | nis |
+| libcrypt1 | 1:4.4.33-2 | License 欄が無い（本文に LGPL・GPL・パブリックドメインの語。個別には読んでいない） | 判定していない（土台のイメージの中身） | _crypt |
+| libdb5.3 | 5.3.28+dfsg2-1 | Sleepycat and BSD-3-clause | 判定していない（自作コードから import しない標準モジュールのリンク先） | _dbm |
+| libffi8 | 3.4.4-1 | Expat（MIT） | 判定していない（土台のイメージの中身） | _ctypes |
+| libgdbm6 | 1.23-3 | GPL-3+ | 判定していない（自作コードから import しない標準モジュールのリンク先） | _gdbm |
+| libgssapi-krb5-2 | 1.20.1-2+deb12u5 | License 欄が無い（個別には読んでいない） | 判定していない（自作コードから import しない標準モジュールのリンク先） | nis |
+| libk5crypto3 | 1.20.1-2+deb12u5 | License 欄が無い（個別には読んでいない） | 判定していない（自作コードから import しない標準モジュールのリンク先） | nis |
+| libkeyutils1 | 1.6.3-2 | GPL-2+（ライブラリ本体は LGPL-2+） | 判定していない（自作コードから import しない標準モジュールのリンク先） | nis |
+| libkrb5-3 | 1.20.1-2+deb12u5 | License 欄が無い（BSD 形式と MIT 形式の許諾文が中心。GPL に触れる箇所がある。個別には読んでいない） | 判定していない（自作コードから import しない標準モジュールのリンク先） | nis |
+| libkrb5support0 | 1.20.1-2+deb12u5 | License 欄が無い（個別には読んでいない） | 判定していない（自作コードから import しない標準モジュールのリンク先） | nis |
+| liblzma5 | 5.4.1-1+deb12u2 | PD（パブリックドメイン） | 判定していない（土台のイメージの中身） | _lzma |
+| libncursesw6 | 6.4-4 | MIT/X11 | 判定していない（土台のイメージの中身） | _curses、_curses_panel |
+| libnsl2 | 1.3.0-2 | LGPL-2.1+ と LGPL-2.1、一部が BSD-3-clause | 判定していない（土台のイメージの中身） | nis |
+| libreadline8 | 8.2-1.3 | GPL-3+ | 判定していない（自作コードから import しない標準モジュールのリンク先） | readline |
+| libsqlite3-0 | 3.40.1-2+deb12u2 | public-domain | 判定していない（土台のイメージの中身） | _sqlite3 |
+| libssl3 | 3.0.22-1~deb12u2 | Apache-2.0 | 判定していない（土台のイメージの中身） | _hashlib、_ssl |
+| libtinfo6 | 6.4-4 | MIT/X11 | 判定していない（土台のイメージの中身） | _curses、_curses_panel、readline |
+| libtirpc3 | 1.3.3+ds-1 | BSD-3-Clause | 判定していない（土台のイメージの中身） | nis |
+| libuuid1 | 2.38.1-5+deb12u3 | BSD-3-clause | 判定していない（土台のイメージの中身） | _uuid |
+| zlib1g | 1:1.2.13.dfsg-1 | Zlib | 判定していない（土台のイメージの中身） | binascii、zlib |
 
 ## モデル
 

@@ -3434,21 +3434,33 @@ def check(cid, md, args):
                 problems.append("一覧の先頭に「%s」の件数が無い" % k)
             elif counts[k] != 0:
                 problems.append("%s が %d 件ある" % (k, counts[k]))
-        marked = 0
+        marked, unjudged, unjudged_wrong = 0, 0, 0
         for heading, rows in sec.items():
             for r in rows:
                 for col, value in r.items():
                     if value == "（空）":
                         problems.append("%s に、空の欄がある（%s）" % (heading, col))
-                    if (col == "判定" and not value.startswith("可")) or (col.startswith("ライセンス") and value == "要確認"):
+                    # 「Python 本体と標準モジュールのリンク先」の表だけは、ライセンスを判定していない（docs/progress.md の表の37）。
+                    # この表の判定の欄は「判定していない」で始まること（「可」や、ほかの言葉は通さない）。ほかの表は「可」だけ。
+                    want = "判定していない" if heading.startswith("Python 本体と標準モジュールのリンク先：") else "可"
+                    if col == "判定" and not value.startswith(want):
+                        if want == "可":
+                            marked += 1
+                        else:
+                            unjudged_wrong += 1
+                    elif col == "判定" and want != "可":
+                        unjudged += 1
+                    if col.startswith("ライセンス") and value == "要確認":
                         marked += 1
         if marked:
             problems.append("判定が「可」でない行が %d 行ある" % marked)
+        if unjudged_wrong:
+            problems.append("ライセンスを判定していない表（標準モジュールのリンク先）に、判定の欄が「判定していない」でない行が %d 行ある" % unjudged_wrong)
         if not any(sec.values()):
             problems.append("一覧に行が1つも無い")
         if problems:
             fail(*problems[:12])
-        print("載っている行は %d" % sum(len(r) for r in sec.values()))
+        print("載っている行は %d。うち、ライセンスを判定していない表（標準モジュールのリンク先）の行は %d" % (sum(len(r) for r in sec.values()), unjudged))
     elif cid == "7-10":
         built = [s for s in services(args[0]) if s["built"]]
         notes = []
