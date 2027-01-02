@@ -25,3 +25,40 @@
   source_url: "https://crsreports.congress.gov（IF11459 で検索。取得したページのURLに置き換える）"
   sha256: 56bf87dcc945e4a1a0bdc9374d6d84316027e2ee1479c57b5875f362561d0ee7
   file: project_b/IF11459.12.pdf
+# corpus/manifest.yaml の末尾に追記する3文書
+
+- doc_id: c-ssdf-001
+  project_id: common
+  title: "Secure Software Development Framework (SSDF) Version 1.1: Recommendations for Mitigating the Risk of Software Vulnerabilities"
+  version: "NIST SP 800-218（2022-02）"
+  publisher: National Institute of Standards and Technology
+  lang: en
+  pages: 36
+  text_layer: true
+  source_url: "https://doi.org/10.6028/NIST.SP.800-218"
+  sha256: 617746e553a9e2da49bfbd4eef0dfc3094758a39b869314e4173ac36605cde22
+  file: common/NIST.SP.800-218.pdf
+
+- doc_id: c-sse-001
+  project_id: common
+  title: "Systems Security Engineering: Considerations for a Multidisciplinary Approach in the Engineering of Trustworthy Secure Systems"
+  version: "NIST SP 800-160 Vol. 1（2016-11、2018-03-21更新。2022-11-16廃止）"
+  publisher: National Institute of Standards and Technology
+  lang: en
+  pages: 261
+  text_layer: true
+  source_url: "https://doi.org/10.6028/NIST.SP.800-160v1"
+  sha256: 61ade23142acf164e8169e35ee059e5df22f397625872f970c93c1ce1b3a823c
+  file: common/NIST.SP.800-160v1.pdf
+
+- doc_id: a-sys-001
+  project_id: project_a
+  title: システム設計標準
+  version: "JERG-2-100（2016-05-20制定）"
+  publisher: 宇宙航空研究開発機構
+  lang: ja
+  pages: 30
+  text_layer: true
+  source_url: "https://sma.jaxa.jp/TechDoc/Docs/JAXA-JERG-2-100.pdf"
+  sha256: a33e19c62e0eb9d3e9253cd34922e30f9cac2dd26aa8036a9e5d3190cde37027
+  file: project_a/JAXA-JERG-2-100.pdf
