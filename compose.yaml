@@ -31,7 +31,7 @@ services:
 
   weaviate:
     # 公式ドキュメントの表記は cr.weaviate.io/semitechnologies/weaviate（Docker Hub の同名イメージへの中継）。
-    # 中継側が取得回数制限で失敗したため、Docker Hub を直接指定している。経緯は docs/progress.md。
+    # 中継側が取得回数制限で失敗したため、Docker Hub を直接指定している。経緯は docs/archive/progress-ver0.md。
     image: docker.io/semitechnologies/weaviate:1.41.3@sha256:e300d41faf1cff599b567b3120c658a5bb7edc7eef8334951316cafb2ae814c2
     container_name: weaviate
     environment:

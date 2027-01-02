@@ -587,7 +587,7 @@ def render(facts, known):
                 lic, verdict = CHECK, rep.verdict(wh, s["package"], CHECK, "対応表に無い")
             else:
                 lic = e["license"]
-                # この表は、ライセンスを判定していない（copyright の表記を写すだけ。docs/progress.md の表の37）
+                # この表は、ライセンスを判定していない（copyright の表記を写すだけ。docs/archive/progress-ver0.md の表の37）
                 verdict = "判定していない（" + ("自作コードから import しない標準モジュールのリンク先" if e.get("no_import") else "土台のイメージの中身") + "）"
             mods = s.get("modules", [])
             shown = "、".join(mods) if len(mods) <= 6 else "%s ほか（%d 個）" % ("、".join(mods[:3]), len(mods))

@@ -8,7 +8,8 @@
 from dataclasses import dataclass
 from pathlib import Path
 
-from ..config import ConfigError, require
+from ..config import DEFAULT_PATH, ConfigError, require
+from .prompts import prompt_hashes
 
 QUESTIONS_PATH = Path("/eval/questions.jsonl")
 RESULTS_DIR = Path("/eval/results")
@@ -30,6 +31,7 @@ class EvalSettings:
     judge_seed: int
     judge_max_retries: int
     judge_timeout_sec: int
+    prompt_sha256: dict   # 採点用の3つのプロンプトのファイルの SHA-256（ragstack/eval/prompts.py の PROMPT_KEYS）
 
     def recorded(self) -> dict:
         """scores.json の config.eval に残す値（採点の結果に効く設定）。"""
@@ -40,10 +42,11 @@ class EvalSettings:
             "judge_max_tokens": self.judge_max_tokens,
             "judge_seed": self.judge_seed,
             "judge_max_retries": self.judge_max_retries,
+            "prompt_sha256": dict(self.prompt_sha256),
         }
 
 
-def load_settings(config: dict) -> EvalSettings:
+def load_settings(config: dict, base_dir: Path = DEFAULT_PATH.parent) -> EvalSettings:
     effort = require(config, "eval", "judge_reasoning_effort", str)
     if effort not in REASONING_EFFORTS:
         raise ConfigError("config.yaml の eval.judge_reasoning_effort は、%s のどれかで書く" % "・".join(REASONING_EFFORTS))
@@ -58,6 +61,7 @@ def load_settings(config: dict) -> EvalSettings:
         judge_seed=require(config, "eval", "judge_seed", int),
         judge_max_retries=require(config, "eval", "judge_max_retries", int),
         judge_timeout_sec=require(config, "eval", "judge_timeout_sec", int),
+        prompt_sha256=prompt_hashes(config, base_dir),
     )
     for name in ("request_timeout_sec", "judge_max_tokens", "judge_max_retries", "judge_timeout_sec"):
         if getattr(settings, name) < 1:

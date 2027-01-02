@@ -17,6 +17,8 @@ prompts:
   system: prompts/system.ja.md   # 日本語。回答言語、出典の付け方、「分からない」と答える条件を書く
   user: prompts/user.ja.md       # 資料と質問を並べる枠（{{資料}} と {{質問}} が置き換わる）
   refusal_judge: prompts/refusal-judge.ja.md   # 評価用。「分からない」と答えたかどうかの判定（{{質問}} と {{回答}} が置き換わる）
+  faithfulness_statements: prompts/faithfulness-statements.ja.yaml   # 評価用。忠実性の採点で、回答を主張に分ける指示と例
+  faithfulness_nli: prompts/faithfulness-nli.ja.yaml                 # 評価用。忠実性の採点で、主張を資料と照らす指示と例
 api:
   model_id: local-rag            # Open WebUI のモデル一覧に出る名前（rag-api が GET /v1/models で返す id）
 eval:                       # 評価（scripts/eval.sh）。回答の側の設定は、上の llm・embedding・retrieval をそのまま使う

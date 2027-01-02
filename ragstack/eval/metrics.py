@@ -75,3 +75,14 @@ def grouped(rows: list[dict], names: list[str], member) -> dict:
         part = [row for row in rows if member(row, name)]
         out[name] = {"question_count": len(part), **summarize_rows(part)}
     return out
+
+
+def unanswerable_counts(rows: list[dict]) -> dict:
+    """答えの無い質問の数と、そのうち回答に出典を付けた数（ver1.0 の指示書8.3）。
+
+    出典の数は、トレースの sources から数えたもの（row["source_count"]）。採点役の判定に頼らない。
+    「分からない」と答えるべき質問に出典が付いていれば、資料を根拠に何かを述べた見込みが高い。
+    """
+    unanswerable = [row for row in rows if not row["answerable"]]
+    return {"unanswerable": len(unanswerable),
+            "unanswerable_with_sources": sum(1 for row in unanswerable if row["source_count"] > 0)}

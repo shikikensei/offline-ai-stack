@@ -2,7 +2,9 @@
 #
 # - 土台のイメージは、タグとダイジェストで固定する（指示書2章-8。scripts/verify.sh の 0-4 が確かめる）。
 # - 依存は requirements.lock から、ハッシュを照合して入れる。wheel だけを使い、ソースからのビルドはしない。
-# - 実行時には何も取得しない（pip も実行しない）。
+# - 実行時には何も取得しない。pip は、依存を入れ終えたら同じ RUN の中で消す（本体と、Python に同梱の wheel の両方。
+#   土台のイメージの pip には既知の勧告があり、ビルドのあとは使わないため。scripts/verify.sh の 9-1 が確かめる）。
+#   消えるのは、できあがったイメージの中から見える分。土台のイメージの層には残る（docs/既知の制限.md の6章）。
 #
 # ビルド（開発機だけ。外部への通信が要る）:
 #   podman compose --profile batch build ingest
@@ -20,7 +22,9 @@ COPY images/ingest/requirements.lock /tmp/requirements.lock
 RUN pip install --no-cache-dir --disable-pip-version-check \
       --require-hashes --no-deps --only-binary :all: \
       -r /tmp/requirements.lock \
- && rm /tmp/requirements.lock
+ && rm /tmp/requirements.lock \
+ && pip uninstall --yes --disable-pip-version-check pip \
+ && rm -f /usr/local/lib/python3.12/ensurepip/_bundled/*.whl
 
 COPY ragstack/ /app/ragstack/
 

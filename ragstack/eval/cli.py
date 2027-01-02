@@ -4,6 +4,8 @@
     python -m ragstack.eval run --limit 2           先頭の2問だけ（動作確認用）
     python -m ragstack.eval run --ids q001 q017     指定した問だけ（動作確認用）
     python -m ragstack.eval selfcheck               外へ出ない作りになっているかを、コンテナの中で確かめる
+    python -m ragstack.eval judge-check --recorded <run_id>:<質問のID> ...
+                                                    採点役の判定を、人の読みなどで確かめる（judge_check.py）
 
 流れ（run）：
 1. 全問を rag-api に送る（GUI と同じ口、stream あり）。応答の trace_id を控える。
@@ -32,7 +34,9 @@ from pathlib import Path
 from .. import trace
 from ..config import DEFAULT_PATH, ConfigError, load_config, require
 from .ask import USER_PREFIX, ask
-from .metrics import METRICS, NOT_APPLICABLE, RAGAS_METRICS, UNSCORABLE, grouped, source_match, summarize_rows
+from . import judge_check
+from .metrics import (METRICS, NOT_APPLICABLE, RAGAS_METRICS, UNSCORABLE, grouped, source_match, summarize_rows,
+                      unanswerable_counts)
 from .questions import QuestionsError, load_questions, select
 from .report import running_dir, write_results
 from .settings import QUESTIONS_PATH, RESULTS_DIR, load_settings
@@ -92,7 +96,9 @@ async def _judge_all(judge, answered: list) -> list[dict]:
     for number, (question, asked, record, usable) in enumerate(answered, 1):
         row = {"id": question.id, "type": question.type, "tags": list(question.tags), "answerable": question.answerable,
                "trace_id": asked.trace_id, "result": str(record.get("result")), "answer_sec": asked.seconds,
-               "judge_sec": 0.0, "reasons": {}}
+               "judge_sec": 0.0, "reasons": {},
+               # 回答に付いた出典の数（トレースの sources）。答えの無い質問に出典を付けた件数の集計に使う
+               "source_count": len(record.get("sources") or [])}
         applicable = (RAGAS_METRICS + ["source_match"]) if question.answerable else ["refusal_accuracy"]
         for metric in METRICS:
             row[metric] = UNSCORABLE if metric in applicable else NOT_APPLICABLE
@@ -129,8 +135,8 @@ def _run(args) -> int:
     settings = load_settings(config)
     model_id = require(config, "api", "model_id", str)
     # 採点役は、問を流し始める前に組み立てる（設定やプロンプトの誤りを、最初に見つける）
-    from .judge import Judge, load_refusal_template
-    judge = Judge(settings, load_refusal_template(config, DEFAULT_PATH.parent))
+    from .judge import Judge
+    judge = Judge(settings, config, DEFAULT_PATH.parent)
 
     all_questions = load_questions(QUESTIONS_PATH)
     questions = select(all_questions, args.ids, args.limit)
@@ -187,6 +193,7 @@ def _run(args) -> int:
         "code": _code_version(),
         "config": run_config,
         "metrics": summarize_rows(rows),
+        "counts": unanswerable_counts(rows),
         "by_type": grouped(rows, types, lambda row, name: row["type"] == name),
         "by_tag": grouped(rows, tags, lambda row, name: name in row["tags"]),
         "timing": {"answer_sec": round(answer_seconds, 1), "judge_sec": round(judge_seconds, 1)},
@@ -198,8 +205,26 @@ def _run(args) -> int:
         _say("%-18s 平均 %s（採点した数 %d、採点不能 %d、対象外 %d）" % (
             metric, "－" if block["mean"] is None else "%.3f" % block["mean"],
             block["scored"], block["unscorable"], block["not_applicable"]))
+    _say("答えの無い質問 %(unanswerable)d 問のうち、出典を付けた回答 %(unanswerable_with_sources)d 問" % scores["counts"])
     _say("回答の生成 %.0f 秒、採点 %.0f 秒" % (answer_seconds, judge_seconds))
     _say("結果: eval/results/%s/（scores.json、per_question.csv）" % final.name)
+    return 0
+
+
+def _judge_check(args) -> int:
+    config = load_config()
+    settings = load_settings(config)
+    recorded = judge_check.parse_recorded(args.recorded)
+    from .judge import Judge
+    judge = Judge(settings, config, DEFAULT_PATH.parent)
+    result = asyncio.run(judge_check.run(judge, RESULTS_DIR, recorded, settings.recorded(), _code_version(), _say))
+    _say("== 結果 ==")
+    _say("「分からない」の判定：%(total)d 件中 %(matched)d 件が人の読みと一致（採点不能 %(unscorable)d 件）" % result["refusal"])
+    _say("忠実性：記録済みの回答 %d 件中 %d 件が 1.0、検証用の回答 %d 件中 %d 件が合格" % (
+        result["faithfulness"]["recorded"]["total"], result["faithfulness"]["recorded"]["passed"],
+        result["faithfulness"]["cases"]["total"], result["faithfulness"]["cases"]["passed"]))
+    _say("基準（指示書8.2）：%s" % ("すべて満たした" if result["criteria"]["all_ok"] else "満たしていないものがある"))
+    _say("結果: eval/results/%s/（result.json、refusal-rows.csv、faithfulness-rows.csv）" % judge_check.FOLDER_NAME)
     return 0
 
 
@@ -246,16 +271,19 @@ def main(argv: list[str] | None = None) -> int:
     run.add_argument("--limit", type=int, metavar="N", help="先頭の N 問だけを流す（動作確認用）")
     run.add_argument("--ids", nargs="+", metavar="ID", help="指定した ID の問だけを流す（動作確認用）")
     sub.add_parser("selfcheck", help="外へ出ない作りになっているかを確かめる")
+    check = sub.add_parser("judge-check", help="採点役の判定を、人の読みと、答えの分かっている入力で確かめる")
+    check.add_argument("--recorded", nargs="+", required=True, metavar="RUN_ID:ID",
+                       help="採点し直す、過去の評価の回答（人が読んで、資料どおりと確かめてあるもの）")
     args = parser.parse_args(argv)
     if args.command == "selfcheck":
         return _selfcheck()
-    if args.limit is not None and args.limit < 1:
+    if args.command == "run" and args.limit is not None and args.limit < 1:
         parser.error("--limit は 1 以上で指定する")
     # podman stop（SIGTERM）でも、Ctrl+C と同じように止まるようにする
     signal.signal(signal.SIGTERM, _interrupt)
     try:
-        return _run(args)
-    except (ConfigError, QuestionsError, EvalError) as e:
+        return _judge_check(args) if args.command == "judge-check" else _run(args)
+    except (ConfigError, QuestionsError, EvalError, judge_check.JudgeCheckError) as e:
         print(f"エラー: {e}", file=sys.stderr)
         return 1
     except KeyboardInterrupt:

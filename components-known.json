@@ -68,7 +68,7 @@
       "name": "docker.io/ollama/ollama",
       "tag": "0.40.22",
       "license": "MIT",
-      "conditions": "NVIDIA の GPU 用ライブラリを含む。無改変のイメージとして、コンテナで使うだけ（中身を取り出さない・作り直さない）。守る使い方（2027-01-01 に人が決定。docs/progress.md の表の38）：バンドルに入れて運ぶのは自分の機械の間だけ、NVIDIA の GPU のある機械で使う、バンドルを第三者に渡さない。イメージの中で確かめた名前（/usr/lib/ollama の cuda_v12・cuda_v13・mlx_cuda_v13）を、NVIDIA の公開文書と照らした結果：①CUDA Toolkit の EULA（docs.nvidia.com/cuda/eula。v13.5 のページ）の Attachment A（再配布できるファイルの一覧）にあるもの＝libcudart、libcublas、libcublasLt、libnvJitLink、libnvrtc、libnvrtc-builtins、libcufft、libcusolver、libcusparse。②同じ一覧に無いもの＝libnvfatbin（cuda_v13）。③libcudnn（9.29.0。10 ファイル）＝cuDNN の使用許諾（v. 2022-02-22）は、実行時のファイル（.so）を再配布できるとする（ファイル名の列挙は無い）。④libnccl＝NCCL（Apache-2.0。一部 BSD）。再配布の条件（NVIDIA の GPU のある機械で使う、ファイルを改変しない、単体で配らない、など）は、配布する側（Ollama）に向けたもので、受け取った側が別の機械へ写すことについての条項は、どちらの文書にも無かった。イメージの中の版（CUDA 12.8・13.0・13.1）に当たる EULA とは照らしていない。NVIDIA の使用許諾の文書は、イメージの中に見つからなかった。法的な判断はしていない。イメージの中にあるライセンス文書は /usr/lib/ollama の直下（CUDNN_LICENSE.txt＝NVIDIA の著作権表示の付いた MIT 形式の短い文面、CUTLASS_LICENSE.txt＝BSD-3-Clause、NVTX3_LICENSE.txt＝Apache-2.0 と LLVM の例外、ほかに llama.cpp・MLX・Go などのもの）。土台は Ubuntu 24.04 で、OS のパッケージ（Vulkan・Mesa を含む）と、同梱の libgomp・libgfortran・libquadmath・OpenBLAS のライセンスは、個々には調べていない",
+      "conditions": "NVIDIA の GPU 用ライブラリを含む。無改変のイメージとして、コンテナで使うだけ（中身を取り出さない・作り直さない）。守る使い方（2027-01-01 に人が決定。docs/archive/progress-ver0.md の表の38）：バンドルに入れて運ぶのは自分の機械の間だけ、NVIDIA の GPU のある機械で使う、バンドルを第三者に渡さない。イメージの中で確かめた名前（/usr/lib/ollama の cuda_v12・cuda_v13・mlx_cuda_v13）を、NVIDIA の公開文書と照らした結果：①CUDA Toolkit の EULA（docs.nvidia.com/cuda/eula。v13.5 のページ）の Attachment A（再配布できるファイルの一覧）にあるもの＝libcudart、libcublas、libcublasLt、libnvJitLink、libnvrtc、libnvrtc-builtins、libcufft、libcusolver、libcusparse。②同じ一覧に無いもの＝libnvfatbin（cuda_v13）。③libcudnn（9.29.0。10 ファイル）＝cuDNN の使用許諾（v. 2022-02-22）は、実行時のファイル（.so）を再配布できるとする（ファイル名の列挙は無い）。④libnccl＝NCCL（Apache-2.0。一部 BSD）。再配布の条件（NVIDIA の GPU のある機械で使う、ファイルを改変しない、単体で配らない、など）は、配布する側（Ollama）に向けたもので、受け取った側が別の機械へ写すことについての条項は、どちらの文書にも無かった。イメージの中の版（CUDA 12.8・13.0・13.1）に当たる EULA とは照らしていない。NVIDIA の使用許諾の文書は、イメージの中に見つからなかった。法的な判断はしていない。イメージの中にあるライセンス文書は /usr/lib/ollama の直下（CUDNN_LICENSE.txt＝NVIDIA の著作権表示の付いた MIT 形式の短い文面、CUTLASS_LICENSE.txt＝BSD-3-Clause、NVTX3_LICENSE.txt＝Apache-2.0 と LLVM の例外、ほかに llama.cpp・MLX・Go などのもの）。土台は Ubuntu 24.04 で、OS のパッケージ（Vulkan・Mesa を含む）と、同梱の libgomp・libgfortran・libquadmath・OpenBLAS のライセンスは、個々には調べていない",
       "source": "公式リポジトリ ollama/ollama のタグ v0.40.22 の LICENSE。NVIDIA の CUDA Toolkit の EULA（Attachment A）、cuDNN の使用許諾、NCCL の LICENSE",
       "checked": "2027-01-01"
     },
@@ -104,7 +104,7 @@
       "id": "5de93a84837d",
       "license": "Apache-2.0",
       "conditions": "",
-      "source": "Ollama の配布物に license の層が無い。配布元（Snowflake）のモデルカードの license: apache-2.0 と、配布物の template の層に入っている Apache-2.0 の全文（docs/progress.md の表の31）",
+      "source": "Ollama の配布物に license の層が無い。配布元（Snowflake）のモデルカードの license: apache-2.0 と、配布物の template の層に入っている Apache-2.0 の全文（docs/archive/progress-ver0.md の表の31）",
       "checked": "2027-01-01"
     }
   ],
@@ -124,7 +124,7 @@
       "version": "5.15.2",
       "license": "Apache-2.0 OR BSD-3-Clause",
       "note": "メタデータの表記は「BSD-3-Clause, Apache-2.0, dependency licenses」。同梱の PDFium は「同梱ライブラリ」の表",
-      "source": "wheel の中のライセンス文書（docs/progress.md の「pypdfium2 の同梱ライセンス」）",
+      "source": "wheel の中のライセンス文書（docs/archive/progress-ver0.md の「pypdfium2 の同梱ライセンス」）",
       "checked": "2026-12-18"
     },
     {
@@ -177,11 +177,10 @@
     }
   ],
   "package_notes": {
-    "説明": "一覧の「由来」の欄に添える注記（パッケージの名前は、小文字で、区切りを - にそろえたもの）。ライセンスの判定には使わない。",
-    "pip": "ビルドのとき（ロックのハッシュに合う wheel の導入）にだけ使い、実行時には動かさない。25.0.1 には勧告が6件ある（docs/progress.md の表の34。次にイメージを作り直すときに、イメージから消す）"
+    "説明": "一覧の「由来」の欄に添える注記（パッケージの名前は、小文字で、区切りを - にそろえたもの）。ライセンスの判定には使わない。"
   },
   "debian": {
-    "説明": "土台のイメージ（Debian 12）のパッケージ。license は、パッケージの copyright の表記（docs/progress.md の「リンク先の実行時ライブラリ」「使っていない標準モジュールのリンク先」）。expression があるものは、パッケージの共有ライブラリからのリンク先として判定できる。no_import は、自作コードから import しない標準モジュール。",
+    "説明": "土台のイメージ（Debian 12）のパッケージ。license は、パッケージの copyright の表記（docs/archive/progress-ver0.md の「リンク先の実行時ライブラリ」「使っていない標準モジュールのリンク先」）。expression があるものは、パッケージの共有ライブラリからのリンク先として判定できる。no_import は、自作コードから import しない標準モジュール。",
     "packages": {
       "libc6": {"license": "LGPL-2.1 以降", "expression": "LGPL-2.1-or-later"},
       "libgcc-s1": {"license": "GPL-3 以降＋GCC Runtime Library Exception 3.1", "expression": "GPL-3.0-or-later WITH GCC-exception-3.1"},
@@ -216,7 +215,7 @@
       {"owner": "scipy.libs", "prefix": "libscipy_openblas", "name": "OpenBLAS（LAPACK を含む）", "license": "BSD-3-Clause AND BSD-3-Clause-Open-MPI", "source": "scipy の wheel の LICENSE.txt"},
       {"owner": "scipy.libs", "prefix": "libgfortran", "name": "libgfortran（GCC の実行時ライブラリ）", "license": "GPL-3.0-or-later WITH GCC-exception-3.1", "source": "scipy の wheel の LICENSE.txt"},
       {"owner": "scipy.libs", "prefix": "libquadmath", "name": "libquadmath", "license": "LGPL-2.1-or-later", "source": "scipy の wheel の LICENSE.txt"},
-      {"owner": "scikit_network.libs", "prefix": "libgomp", "name": "libgomp（GCC の実行時ライブラリ）", "license": "GPL-3.0-or-later WITH GCC-exception-3.1", "source": "wheel に記載が無い。GCC の実行時ライブラリのライセンス（docs/progress.md の表の22）"},
+      {"owner": "scikit_network.libs", "prefix": "libgomp", "name": "libgomp（GCC の実行時ライブラリ）", "license": "GPL-3.0-or-later WITH GCC-exception-3.1", "source": "wheel に記載が無い。GCC の実行時ライブラリのライセンス（docs/archive/progress-ver0.md の表の22）"},
       {"owner": "pillow.libs", "prefix": "libXau", "name": "libXau", "license": "MIT-open-group", "source": "pillow の wheel の LICENSE（XAU の節）"},
       {"owner": "pillow.libs", "prefix": "libavif", "name": "libavif（AOM、dav1d、libyuv を含む）", "license": "BSD-2-Clause AND BSD-3-Clause", "source": "pillow の wheel の LICENSE（LIBAVIF、AOM、DAV1D、LIBYUV の節）"},
       {"owner": "pillow.libs", "prefix": "libbrotli", "name": "Brotli", "license": "MIT", "source": "pillow の wheel の LICENSE（BROTLI の節）"},
@@ -232,9 +231,9 @@
       {"owner": "pillow.libs", "prefix": "libwebp", "name": "libwebp", "license": "BSD-3-Clause", "source": "pillow の wheel の LICENSE（LIBWEBP の節）"},
       {"owner": "pillow.libs", "prefix": "libxcb", "name": "libxcb", "license": "MIT", "source": "pillow の wheel の LICENSE（XCB の節）"},
       {"owner": "pillow.libs", "prefix": "libzstd", "name": "Zstandard", "license": "BSD-3-Clause", "source": "pillow の wheel の LICENSE（ZSTD の節）"},
-      {"owner": "pyarrow", "prefix": "libarrow", "name": "Apache Arrow（C++ の本体）", "license": "Apache-2.0", "source": "pyarrow の wheel の LICENSE.txt（静的に含む第三者の部品の許諾文も、この文書にある。例外条項の無い GPL・AGPL の語は無い：docs/progress.md のステップ5）"},
+      {"owner": "pyarrow", "prefix": "libarrow", "name": "Apache Arrow（C++ の本体）", "license": "Apache-2.0", "source": "pyarrow の wheel の LICENSE.txt（静的に含む第三者の部品の許諾文も、この文書にある。例外条項の無い GPL・AGPL の語は無い：docs/archive/progress-ver0.md のステップ5）"},
       {"owner": "pyarrow", "prefix": "libparquet", "name": "Apache Parquet（C++ の本体）", "license": "Apache-2.0", "source": "pyarrow の wheel の LICENSE.txt"},
-      {"owner": "pypdfium2_raw", "prefix": "libpdfium", "name": "PDFium（FreeType、ICU、libjpeg-turbo などを静的に含む）", "license": "BSD-3-Clause", "source": "pypdfium2 の wheel の BUILD_LICENSES/（PDFium 本体は3条項の BSD。含む部品の文書は docs/progress.md の「pypdfium2 の同梱ライセンス」。例外条項の無い GPL・AGPL は無い：表の6）"}
+      {"owner": "pypdfium2_raw", "prefix": "libpdfium", "name": "PDFium（FreeType、ICU、libjpeg-turbo などを静的に含む）", "license": "BSD-3-Clause", "source": "pypdfium2 の wheel の BUILD_LICENSES/（PDFium 本体は3条項の BSD。含む部品の文書は docs/archive/progress-ver0.md の「pypdfium2 の同梱ライセンス」。例外条項の無い GPL・AGPL は無い：表の6）"}
     ]
   }
 }

@@ -2,7 +2,7 @@
 
 完全オフラインで動くローカルRAGとAIエージェントを、段階的に作るプロジェクト。LLMをはじめ、部品は設定で入れ替えられるようにする。
 
-- 現在の段階：**ver0（骨格）** のステップ4（トレース）まで。進み具合は `docs/progress.md`
+- 現在の段階：**ver1.0（日英の検索と出典の表示）**。ver0（骨格）は済んでいる。進み具合は `docs/progress.md`
 - 構成：Ollama / Weaviate / 自作RAG API / Open WebUI / RAGAS を Podman（podman compose）で動かす
 - 利用者は日本語で質問し、日本語と英語の文書を検索して、日本語で回答を受け取る
 
@@ -25,7 +25,9 @@
 | `components.md` | 部品・ライセンス一覧（`scripts/make-components.sh` が作る） |
 | `components-known.json` | 一覧を作るときに使う、人が確かめたライセンスの対応表 |
 | `docs/既知の制限.md` | 分かっている制限と、評価で失敗した質問の記録（ver1.x の課題） |
-| `docs/progress.md` | 進捗メモ（いまの状態、人に決めてほしいこと、手順書に書く項目、周回の記録） |
+| `docs/progress.md` | 進捗メモ（いまの状態、人に決めてほしいこと、手順書に書く項目、申し送り、周回の記録） |
+| `docs/archive/progress-ver0.md` | ver0（ステップ1〜8）の進捗メモ。決定の経緯（表の 1〜39）は、こちらにある |
+| `tests/` | 自作コードの単体テスト（`scripts/test.sh` で実行する） |
 
 ## 起動方法
 
@@ -191,6 +193,30 @@ scripts/verify.sh step5
 - 結果は git に入れない（`.gitignore` で除いてある）。
 - 点数の読み方の注意と、評価で分かった弱点は `docs/既知の制限.md` に書いてある。点数を見る前に読む。
 
+### 採点の作りと、その確かめ方
+
+- 採点役への指示文は、3つとも `prompts/` にある（`config.yaml` の `prompts.*` が指す）。忠実性の2つ（`faithfulness-statements.ja.yaml`：回答を主張に分ける。`faithfulness-nli.ja.yaml`：主張を資料と照らす）と、「分からない」の判定（`refusal-judge.ja.md`）。
+- **指示文を変えると、採点の作りが変わる。変える前の結果とは比べられない**。`scores.json` の `config.eval.prompt_sha256` に、3つのファイルの SHA-256 が残る。比べるのは、この値が同じ結果どうしだけ。
+- `scores.json` の `counts` に、答えの無い質問の数（`unanswerable`）と、そのうち回答に出典を付けた数（`unanswerable_with_sources`）が出る。`per_question.csv` の `source_count` は、回答に付いた出典の数。採点役の判定とは別に、トレースから数えている。「分からない」と答えるべき質問に出典が付いていたら、回答を読んで確かめる。
+- 指示文を変えたら、採点の確認を流し直す（1分ほど。サービスが起動していること）：
+
+  ```bash
+  scripts/eval.sh judge-check --recorded 20261231-221029-full:q006 20261231-221955-full:q006
+  ```
+
+  - 「分からない」の判定を、人が正誤を付けた回答（`eval/results/judge-check/refusal-labels.csv`。人が書く。git には入れない）と照らす。
+  - `--recorded` で指定した過去の回答（人が読んで、資料どおりと確かめてあるもの。`<結果のディレクトリ名>:<質問のID>`）の忠実性を採点し直す。1.0 になるはず。その評価の結果とトレースが残っていること。
+  - 資料に根拠の無い主張をわざと混ぜた検証用の回答（`ragstack/eval/judge_check_cases.yaml`）で、混ぜた主張が「根拠なし」と判定されるかを見る。
+  - 結果は `eval/results/judge-check/` の `result.json`（件数と、基準を満たしたか）、`refusal-rows.csv`、`faithfulness-rows.csv`（明細）。基準に届かなくても、終了コードは 0。結果を読んで、人が決める。
+
+### 単体テスト
+
+```bash
+scripts/test.sh
+```
+
+`tests/` の下のテストを、`eval` のイメージの中で、ネットワークなしで実行する（標準の `unittest`）。サービスは起動していなくてよい。採点役の LLM は、テストの中の偽物を使う。作業ツリーの `ragstack/` を読むので、コードを直したあと、イメージを作り直さずに試せる。最後の行が `OK` なら成功。
+
 ## モデルの差し替え
 
 LLM と埋め込みモデルは、`config.yaml` の変更だけで差し替える（コード、`compose.yaml`、イメージは変えない）。差し替えたら評価を流し直して、前と後を比べる。
@@ -286,7 +312,7 @@ bash <バンドル>/restore.sh --dest ~/offline-ai-stack
 自作イメージ（`rag-api`、`ingest`、`eval`）の Python パッケージは、`images/<名前>/requirements.in` に直接使うものを書き、`scripts/lock.sh` でロックファイル（`requirements.lock`。ハッシュつき）を作る。
 
 - 版は、**公開から2週間以上たったもののうち、一番新しいもの**にする（出たばかりの版は、不具合や差し替えが見つかる前なので避ける）。`scripts/lock.sh` が、実行した時点の14日前を基準にして選ぶ。
-- 例外は、勧告（脆弱性の報告）の修正版。公開から2週間たっていなくても使う。`scripts/lock.sh` の `EXCEPTIONS` に、勧告の番号と期限を添えて1行ずつ書き、`docs/progress.md` にも記録する。いまは6行ある（starlette、authlib、anyio、httpx2、httpcore2、python-dotenv）。期限を過ぎた行は、実行時に知らせて使わないので、消す。
+- 例外は、勧告（脆弱性の報告）の修正版。公開から2週間たっていなくても使う。`scripts/lock.sh` の `EXCEPTIONS` に、勧告の番号と期限を添えて1行ずつ書き、`docs/progress.md` にも記録する。期限を過ぎた行は消す（`scripts/verify.sh` の 9-2 が、期限を過ぎた行が残っていると × にする）。いまは6行ある（starlette、authlib、anyio、httpx2、httpcore2、python-dotenv）。期限を過ぎた行は、実行時に知らせて使わないので、消す。
 - `scripts/lock.sh` は、実行のたびに全イメージを解決し直す。日がたってから実行すると、どのイメージのロックも変わりうる。実行したら、`git diff` で変わった版を確かめ、3つのイメージを作り直し（`podman compose build rag-api`、`podman compose --profile batch build ingest`、`podman compose --profile batch build eval`）、`podman compose up -d --force-recreate rag-api` で `rag-api` のコンテナを作り直してから、`scripts/verify.sh all` を通す。
 - 全パッケージのライセンスと、公開されている勧告（PyPI、OSV、GitHub の全体データベース、各リポジトリの勧告）を調べて、`docs/progress.md` に記録する。勧告を調べるのは、ロックのときと、各ステップの合格を報告する前。ロックした版に当たる勧告が見つかったら、止まって報告する。
 - 決まりの本文は `docs/loop.md` の8章。

@@ -5,7 +5,8 @@
 #   scripts/verify.sh step1 step2    複数のステップ
 #   scripts/verify.sh all            実装済みの全ステップ
 #
-# どの呼び方でも、常時検査（13.3 の 0-1〜0-6 と、足した 0-7）を最初に実行する。
+# どの呼び方でも、常時検査（13.3 の 0-1〜0-6 と、足した 0-7、ver1.0 の指示書13.3 の 0-8・0-9）を最初に実行する。
+# all は、DEFERRED_STEPS のステップを実行せず、検査ごとに「－ ステップ14で確かめる」と表示する（ver1.0 の指示書13.2）。
 # × が1件も無いときだけ終了コード0。× があれば1。呼び方の誤りは2。
 # 前提：scripts/up.sh（または podman compose up -d）でサービスが起動していること。
 # ホスト側で使う道具：bash、awk、grep、sed、find、python3（標準ライブラリ）、podman と、
@@ -15,7 +16,14 @@
 set -u
 source "$(dirname "${BASH_SOURCE[0]}")/lib/env.sh"
 
-IMPLEMENTED_STEPS=(step1 step2 step3 step4 step5 step6 step7 step8)    # all で実行するステップ。ステップを実装したら足す
+IMPLEMENTED_STEPS=(step1 step2 step3 step4 step5 step6 step7 step8 step9)    # 実装済みのステップ。ステップを実装したら足す
+# all から外しておくステップ（ver1.0 の指示書13.2）。ステップ8の検査は、バンドルの作成元のコミットが最新であることを
+# 見るので、ver1.0 の最初のコミットで × になる。ステップ9〜13 の間は all から外し、ステップ14で戻す（この並びを空にする）。
+# 名指し（scripts/verify.sh step8）なら、いままでどおり実行する。
+DEFERRED_STEPS=(step8)
+DEFERRED_STEP8_IDS=(8-1 8-2 8-3 8-4 8-5 8-6 8-7)
+HOLDOUT_QUESTIONS="eval/questions-holdout.jsonl"   # 確認用の質問。Claude Code は読まない（検査は、スクリプトの中で照らすだけ）
+PROGRESS_ARCHIVE="docs/archive/progress-ver0.md"   # ver0 の進捗メモの移動先（9-6）
 WEBUI_HOST_ADDR="127.0.0.1:3000"   # compose.yaml の open-webui の公開先
 COMPOSE_PROJECT="$(awk '$1 == "name:" { print $2; exit }' compose.yaml)"
 WEAVIATE_INTERNAL_URL="http://weaviate:8080"   # 内部ネットワーク上の Weaviate
@@ -27,7 +35,7 @@ RAG_API_INTERNAL_URL="http://rag-api:8000"     # 内部ネットワーク上の 
 STEP3_QUESTION_JA="極超音速滑空体（HGV）と極超音速巡航ミサイル（HCM）は、推進の仕組みがどう違いますか。"   # 日本語の文書に答えがある
 # 英語の文書にしか答えが無い質問。文書に出てくる表記（DOD、FY2025、FY2023）を入れてある。日本語だけの文面だと、
 # 指示書6章の設定（top_k 5、hybrid_alpha 0.5）では、答えのある英語のチャンクが上位に入らない（指示書11章の落とし穴。
-# 対処は ver1.0）。文面は 2026-12-31 に人の決定で替えた（docs/progress.md の表の13）。判定は替えていない。
+# 対処は ver1.0）。文面は 2026-12-31 に人の決定で替えた（docs/archive/progress-ver0.md の表の13）。判定は替えていない。
 STEP3_QUESTION_EN="米国防総省（DOD）が FY2025 に極超音速兵器のために要求した予算額はいくらですか。FY2023 の額と比べて説明してください。"
 STEP3_ATTEMPTS=3                   # LLM の出力に左右される検査（3-2〜3-4）を試す回数の上限（13.2）
 # 4-1〜4-6 で送る質問は、STEP3_QUESTION_JA を使い回す（stream なし・ありで1回ずつ）。
@@ -47,6 +55,7 @@ STEP4_TMP=""      # ステップ4の応答と、トレースの表示結果の�
 STEP5_TMP=""      # ステップ5の、絞った eval run の出力などの置き場
 STEP7_TMP=""      # ステップ7の、検証用に生成した一覧と、作りものの事実の置き場
 STEP8_TMP=""      # ステップ8の、偽バンドルと、バンドルのハッシュの置き場
+STEP9_TMP=""      # ステップ9の、絞った eval run の出力などの置き場
 verify_collection_used=0
 
 # 表示は1件1行。理由が複数行でも「、」でつないで1行にする。
@@ -313,6 +322,8 @@ cleanup() {
   [ -n "$STEP5_TMP" ] && [ -d "$STEP5_TMP" ] && rm -rf -- "$STEP5_TMP"
   [ -n "$STEP7_TMP" ] && [ -d "$STEP7_TMP" ] && rm -rf -- "$STEP7_TMP"
   [ -n "$STEP8_TMP" ] && [ -d "$STEP8_TMP" ] && rm -rf -- "$STEP8_TMP"
+  step9_remove_subset
+  [ -n "$STEP9_TMP" ] && [ -d "$STEP9_TMP" ] && rm -rf -- "$STEP9_TMP"
   return 0
 }
 trap cleanup EXIT
@@ -1027,7 +1038,7 @@ CHUNK_KEYS = ["chunk_id", "doc_id", "page_start", "page_end", "score", "text"]
 LATENCY_KEYS = ["embedding", "search", "generation", "total"]
 SOURCE_KEYS = ["number", "doc_id", "title", "page_start", "page_end"]
 TRACE_ID = re.compile(r"[0-9a-f]{32}")
-UTC_OFFSET_HOURS = 9        # timestamp の時差（日本時間。docs/progress.md の表の15）
+UTC_OFFSET_HOURS = 9        # timestamp の時差（日本時間。docs/archive/progress-ver0.md の表の15）
 CLOCK_SLACK = 2.0           # timestamp を、要求の前後の時刻と比べるときの余裕（秒）
 MIN_GENERATION_MS = 100     # latency_ms の生成の下限。単位を秒で書いていれば、これより小さくなる
 ELAPSED_SLACK_MS = 200      # latency_ms の合計を、呼び出し側で測った時間と比べるときの余裕
@@ -1836,26 +1847,36 @@ for rule in deny:
     ok 0-5 "config.yaml のモデル名がコード・compose・スクリプトに直書きされていない"
   fi
 
-  # 0-6 評価セットの質問文が、コード、プロンプト、スクリプトに含まれていない
+  # 0-6 評価セットの質問文（開発用と確認用）が、コード、プロンプト、スクリプト、対訳表に含まれていない
   #     質問文は実行時に読む（このファイルには写さない）。見つけたときは質問のIDとファイル名だけを表示する。
+  #     確認用（eval/questions-holdout.jsonl）は、置かれていれば照らす。置かれているかどうかは 10-2 が見る。
+  #     対訳表（config/glossary.yaml など）とテスト（tests/）は、target_files の対象に入っている。
+  local t06="評価セットの質問文（開発用・確認用）がコード・プロンプト・スクリプト・対訳表に含まれていない"
   out="$(target_files | python3 -c '
-import json, re, sys
+import json, os, re, sys
 
 def squeeze(s):
     return re.sub(r"\s+", "", s)
 
-try:
-    questions = []
-    with open(sys.argv[1], encoding="utf-8") as f:
-        for line in f:
-            if line.strip():
-                d = json.loads(line)
-                questions.append((d["id"], squeeze(d["question"])))
-    if not questions or any(not q for _, q in questions):
-        raise ValueError("質問文を読めなかった")
-except Exception as e:
-    print("error: %s: %s" % (sys.argv[1], e))
-    sys.exit(2)
+questions, notes = [], []
+for label, path, required in (("開発用", sys.argv[1], True), ("確認用", sys.argv[2], False)):
+    if not required and not os.path.exists(path):
+        notes.append("%s：未配置" % label)
+        continue
+    try:
+        part = []
+        with open(path, encoding="utf-8") as f:
+            for line in f:
+                if line.strip():
+                    d = json.loads(line)
+                    part.append((d["id"], squeeze(d["question"])))
+        if not part or any(not q for _, q in part):
+            raise ValueError("質問文を読めなかった")
+    except Exception as e:
+        print("error: %s: %s" % (path, type(e).__name__))
+        sys.exit(2)
+    questions += part
+    notes.append("%s %d 問" % (label, len(part)))
 
 hits = []
 for path in sys.stdin.buffer.read().split(b"\0"):
@@ -1870,15 +1891,15 @@ for path in sys.stdin.buffer.read().split(b"\0"):
     for qid, q in questions:
         if q in text:
             hits.append("%s が %s にある" % (qid, path.decode(errors="replace")))
-print("\n".join(hits) if hits else "none:%d" % len(questions))
+print("\n".join(hits) if hits else "none:" + "、".join(notes))
 sys.exit(1 if hits else 0)
-' eval/questions.jsonl 2>&1)"
+' eval/questions.jsonl "$HOLDOUT_QUESTIONS" 2>&1)"
   case "$out" in
-    none:*) ok 0-6 "評価セットの質問文がコード・プロンプト・スクリプトに含まれていない（${out#none:} 問）" ;;
-    *)      ng 0-6 "評価セットの質問文がコード・プロンプト・スクリプトに含まれていない" "$out" ;;
+    none:*) ok 0-6 "${t06}（${out#none:}）" ;;
+    *)      ng 0-6 "$t06" "$out" ;;
   esac
 
-  # 0-7 Weaviate に、企業向けの機能（Weaviate License）のライセンスキーが設定されていない（docs/progress.md の表の32）
+  # 0-7 Weaviate に、企業向けの機能（Weaviate License）のライセンスキーが設定されていない（docs/archive/progress-ver0.md の表の32）
   #     Weaviate 1.41.3 のリポジトリは、wl/ の外が BSD-3-Clause、wl/ の中が Weaviate License。wl/ の機能は、
   #     ライセンスキーがあるときだけ有効になる（公式ドキュメント deploy/enterprise）。キーの設定と、企業向けの機能を
   #     有効にする環境変数が、compose にも、動いているコンテナにも無いことと、/v1/meta が Community Edition と
@@ -1911,6 +1932,74 @@ except Exception as e:
     ng 0-7 "$wv_title" "$(printf '%s\n' "${bad[@]}")"
   else
     ok 0-7 "${wv_title}（/v1/meta の license.edition が community）"
+  fi
+
+  # 0-8 確認用の質問のファイルに、Claude Code の読み取りと編集を拒否する設定がある（ver1.0 の指示書13.3）
+  check_cmd 0-8 "確認用の質問のファイルに、Claude Code の読み取りと編集を拒否する設定がある" python3 -c '
+import json, sys
+path = "/" + sys.argv[1]
+try:
+    deny = json.load(open(".claude/settings.json", encoding="utf-8")).get("permissions", {}).get("deny", [])
+except (OSError, ValueError) as e:
+    print(".claude/settings.json を読めなかった: %s" % e)
+    sys.exit(1)
+missing = [tool for tool in ("Read", "Edit") if "%s(%s)" % (tool, path) not in deny]
+if missing:
+    print(".claude/settings.json の deny に無い: %s" % "、".join("%s(%s)" % (tool, path) for tool in missing))
+    sys.exit(1)
+print("Read と Edit の両方")
+' "$HOLDOUT_QUESTIONS"
+
+  # 0-9 確認用の質問を流した結果が、ステップ13の前に無い（ver1.0 の指示書13.3。ステップ13を実装したら対象外）
+  #     確認用のファイルからは ID だけを読む。結果（途中の置き場を含む）の per_question.csv と scores.json に、
+  #     その ID が出てこないこと。表示するのは、結果のディレクトリ名と件数だけ。
+  local t09="確認用の質問を流した結果が、ステップ13の前に無い"
+  if printf '%s\n' "${IMPLEMENTED_STEPS[@]}" | grep -qx step13; then
+    na 0-9 "ステップ13が実装済み"
+  else
+    check_cmd 0-9 "$t09" python3 -c '
+import csv, json, os, sys
+holdout, results = sys.argv[1], "eval/results"
+if not os.path.exists(holdout):
+    print("確認用：未配置")
+    sys.exit(0)
+try:
+    ids = set()
+    with open(holdout, encoding="utf-8") as f:
+        for line in f:
+            if line.strip():
+                ids.add(str(json.loads(line)["id"]))
+    if not ids:
+        raise ValueError("空")
+except Exception as e:
+    print("確認用の質問の ID を読めなかった: %s" % type(e).__name__)
+    sys.exit(1)
+hits, seen = [], 0
+for name in sorted(os.listdir(results)) if os.path.isdir(results) else []:
+    found = set()
+    for base, _, files in os.walk(os.path.join(results, name)):
+        for fn in files:
+            path = os.path.join(base, fn)
+            try:
+                if fn.endswith(".csv"):
+                    with open(path, encoding="utf-8-sig", newline="") as f:
+                        for row in csv.DictReader(f):
+                            found |= ids & {row.get("id"), row.get("question_id")}
+                elif fn.endswith(".json"):
+                    with open(path, encoding="utf-8") as f:
+                        data = json.load(f)
+                    listed = data.get("question_ids") if isinstance(data, dict) else None
+                    found |= ids & set(map(str, listed or []))
+            except (OSError, ValueError, csv.Error):
+                continue
+    seen += 1
+    if found:
+        hits.append("%s（%d 問）" % (name, len(found)))
+if hits:
+    print("確認用の質問の ID が、結果に出てくる: %s" % "、".join(hits))
+    sys.exit(1)
+print("確認用 %d 問の ID は、結果の %d ディレクトリのどれにも無い" % (len(ids), seen))
+' "$HOLDOUT_QUESTIONS"
   fi
 }
 
@@ -2959,15 +3048,16 @@ def config_value(path, section, key):
     raise Fail("既定の config.yaml に %s.%s が無い" % (section, key))
 
 
-def question_count():
+def question_ids():
+    """いまの評価セットの ID の集合。"""
     try:
         with open(QUESTIONS, encoding="utf-8") as f:
-            count = sum(1 for raw in f if raw.strip())
-    except OSError as e:
-        raise Fail("評価セット（%s）を読めなかった: %s（人が配置する）" % (QUESTIONS, e))
-    if not count:
+            ids = {str(json.loads(raw)["id"]) for raw in f if raw.strip()}
+    except (OSError, ValueError, KeyError, TypeError) as e:
+        raise Fail("評価セット（%s）を読めなかった: %s（人が配置する）" % (QUESTIONS, type(e).__name__))
+    if not ids:
         raise Fail("評価セット（%s）が空" % QUESTIONS)
-    return count
+    return ids
 
 
 def load_scores(run_id):
@@ -3068,20 +3158,35 @@ def without(config, section, key):
 def cmd_6_2(default_config):
     run_ids, commit = select(default_config)
     loaded = [load_scores(r) for r in run_ids]
-    want = question_count()
-    problems = []
+    # 問の照らし方（2027-01-02 に人の承認で替えた。ver1.0 の指示書13.2）：ver1.0 で評価セットに問が足されても、
+    # ver0 の3つの結果を確かめ続けられるように、「いまの評価セットと同じ問数」ではなく、次の3つを見る。
+    # ①3つの結果の ID の集合が互いに同じ、②各結果の問数・行数がその集合と合う、③その ID が全部いまの評価セットにある。
+    current = question_ids()
+    problems, id_sets = [], []
     for kind, run_id, scores in zip(KINDS, run_ids, loaded):
-        if scores.get("question_count") != want:
-            problems.append("%s（%s）の問数（%s）が、評価セットの問数（%d）と違う" % (kind, run_id, scores.get("question_count"), want))
         path = os.path.join(RESULTS, run_id, "per_question.csv")
         try:
             with open(path, encoding="utf-8", newline="") as f:
-                rows = sum(1 for _ in csv.DictReader(f))
+                ids = [row.get("id") for row in csv.DictReader(f)]
         except (OSError, csv.Error) as e:
             problems.append("%s を読めなかった: %s" % (path, e))
+            id_sets.append(None)
             continue
-        if rows != want:
-            problems.append("%s（%s）の per_question.csv の行数（%d）が、評価セットの問数（%d）と違う" % (kind, run_id, rows, want))
+        id_sets.append(set(ids))
+        if len(set(ids)) != len(ids) or not ids or any(not i for i in ids):
+            problems.append("%s（%s）の per_question.csv に、同じ ID の行か、ID の無い行がある" % (kind, run_id))
+        if scores.get("question_count") != len(ids) or isinstance(scores.get("question_count"), bool):
+            problems.append("%s（%s）の問数（%s）が、per_question.csv の行数（%d）と違う" % (kind, run_id, scores.get("question_count"), len(ids)))
+        listed = scores.get("question_ids")
+        if not isinstance(listed, list) or set(map(str, listed)) != set(ids):
+            problems.append("%s（%s）の scores.json の question_ids が、per_question.csv の ID と違う" % (kind, run_id))
+        gone = set(ids) - current
+        if gone:
+            problems.append("%s（%s）に、いまの評価セットに無い ID が %d 個ある" % (kind, run_id, len(gone)))
+    for kind, run_id, ids in list(zip(KINDS, run_ids, id_sets))[1:]:
+        if ids is not None and id_sets[0] is not None and ids != id_sets[0]:
+            problems.append("%s（%s）の ID の集合が、既定（%s）と違う" % (kind, run_id, run_ids[0]))
+    want = len(id_sets[0]) if id_sets[0] is not None else 0
     base = loaded[0].get("config")
     judge = base.get("eval") if isinstance(base, dict) else None
     if not isinstance(judge, dict) or not judge:
@@ -3098,7 +3203,7 @@ def cmd_6_2(default_config):
             problems.append("%s（%s）の実行時設定が、%s.%s のほかにも既定の結果と違う" % (kind, run_id, section, key))
     shown = "、".join("%s＝%s（%s、%s）" % (kind, run_id, *models(scores))
                      for kind, run_id, scores in zip(KINDS, run_ids, loaded))
-    return problems, "コードの版 %s で、全問（%d 問）の結果が3つ：%s。採点役の設定は3つとも同じ" % (commit[:7], want, shown)
+    return problems, "コードの版 %s で、全問（%d 問。ID は3つとも同じで、いまの評価セットにある）の結果が3つ：%s。採点役の設定は3つとも同じ" % (commit[:7], want, shown)
 
 
 def cmd_6_1(run_a, run_b, run_c, list_path):
@@ -3138,27 +3243,37 @@ def cmd_6_3(run_a, run_b, run_c):
 
 
 def cmd_6_4(run_a, run_b, run_c):
-    starts = []
+    # 見る範囲（2027-01-02 に人の承認で替えた。ver1.0 の指示書13.2）：3つの実行の間（最初の開始〜最後の終了）に
+    # 書き換えられた中間ファイルが無いこと。前は「最初の実行より前であること」を見ていたが、それだと、あとで題材を
+    # 足しただけで × になる。ねらいは「差し替えの最中に、抽出をやり直していない」こと。
+    moments = []
     for run_id in (run_a, run_b, run_c):
-        value = load_scores(run_id).get("started_at")
-        try:
-            moment = datetime.datetime.fromisoformat(value)
-        except (TypeError, ValueError):
-            raise Fail("%s の started_at を、日時として読めない" % run_id)
-        if moment.tzinfo is None:
-            raise Fail("%s の started_at に、時差が付いていない" % run_id)
-        starts.append((moment.timestamp(), run_id))
-    first, first_id = min(starts)
+        scores = load_scores(run_id)
+        pair = []
+        for key in ("started_at", "finished_at"):
+            try:
+                moment = datetime.datetime.fromisoformat(scores.get(key))
+            except (TypeError, ValueError):
+                raise Fail("%s の %s を、日時として読めない" % (run_id, key))
+            if moment.tzinfo is None:
+                raise Fail("%s の %s に、時差が付いていない" % (run_id, key))
+            pair.append(moment.timestamp())
+        if pair[1] < pair[0]:
+            raise Fail("%s の finished_at が、started_at より前" % run_id)
+        moments.append((pair[0], pair[1], run_id))
+    first, _, first_id = min(moments)
+    last, last_id = max((end, run_id) for _, end, run_id in moments)
     paths = sorted(glob.glob(os.path.join(WORK, "*", "*", PAGES_NAME)))
     if not paths:
         raise Fail("中間ファイル（%s/<project_id>/<doc_id>/%s）が1つも無い" % (WORK, PAGES_NAME))
     problems = []
     for path in paths:
-        if os.path.getmtime(path) >= first:
-            problems.append("%s が、3つのうち最初の実行（%s）より後に書き換えられている（抽出をやり直している）" % (path, first_id))
-    newest = max(os.path.getmtime(p) for p in paths)
-    stamp = datetime.datetime.fromtimestamp(newest).astimezone().isoformat(timespec="seconds")
-    return problems, "中間ファイル %d 個は、どれも3つのうち最初の実行（%s）より前のまま（いちばん新しい更新は %s）" % (len(paths), first_id, stamp)
+        if first <= os.path.getmtime(path) <= last:
+            problems.append("%s が、3つの実行の間（%s の開始〜%s の終了）に書き換えられている（抽出をやり直している）"
+                            % (path, first_id, last_id))
+    before = sum(1 for p in paths if os.path.getmtime(p) < first)
+    return problems, "中間ファイル %d 個のうち、3つの実行の間（%s の開始〜%s の終了）に書き換えられたものは無い（それより前 %d、後 %d）" % (
+        len(paths), first_id, last_id, before, len(paths) - before)
 
 
 def main():
@@ -3220,7 +3335,7 @@ step6() {
 
   # 6-2 同じコードの版で全問を流した結果が3つある。3つは、検証の外で流したもの（時間がかかるため）。
   #     既定＝2つのモデル名が既定と同じ。LLM だけ＝llm.model だけが違う。埋め込みだけ＝embedding.model だけが違う。
-  #     問数が評価セットと同じこと、採点役の設定が3つとも同じこと、差し替えた2つは、その1項目のほかの実行時設定が
+  #     問の ID が3つとも同じで、いまの評価セットにあること、採点役の設定が3つとも同じこと、差し替えた2つは、その1項目のほかの実行時設定が
   #     既定の結果と同じことも確かめる。6-1・6-3・6-4 は、ここで選んだ3つを調べる。
   if ! triple="$(python3 -c "$STEP6_PY" select "$default_config" 2>&1)"; then
     ng 6-1 "$t1" "$triple"
@@ -3238,7 +3353,7 @@ step6() {
     step6_check 6-2 "$t2" "$default_config"
     # 6-3 未コミットの変更ファイルから文書（docs/、README.md）を除く。「不明」（git の履歴が無い環境で流した結果）は ×
     step6_check 6-3 "$t3" "$run_a" "$run_b" "$run_c"
-    # 6-4 中間ファイルの更新時刻が、3つのうち最初の実行の開始より前（抽出をやり直していない）
+    # 6-4 中間ファイルの更新時刻が、3つの実行の間（最初の開始〜最後の終了）に入っていない（抽出をやり直していない）
     step6_check 6-4 "$t4" "$run_a" "$run_b" "$run_c"
   fi
 
@@ -3442,7 +3557,7 @@ def check(cid, md, args):
                 for col, value in r.items():
                     if value == "（空）":
                         problems.append("%s に、空の欄がある（%s）" % (heading, col))
-                    # 「Python 本体と標準モジュールのリンク先」の表だけは、ライセンスを判定していない（docs/progress.md の表の37）。
+                    # 「Python 本体と標準モジュールのリンク先」の表だけは、ライセンスを判定していない（docs/archive/progress-ver0.md の表の37）。
                     # この表の判定の欄は「判定していない」で始まること（「可」や、ほかの言葉は通さない）。ほかの表は「可」だけ。
                     want = "判定していない" if heading.startswith("Python 本体と標準モジュールのリンク先：") else "可"
                     if col == "判定" and not value.startswith(want):
@@ -3795,7 +3910,7 @@ step7() {
     fi
   fi
 
-  # 7-9・7-10 は、指示書の 7-1〜7-8 に足した検査（docs/progress.md の表の33）。リポジトリの components.md を調べる。
+  # 7-9・7-10 は、指示書の 7-1〜7-8 に足した検査（docs/archive/progress-ver0.md の表の33）。リポジトリの components.md を調べる。
   if [ ! -f components.md ]; then
     ng 7-9 "$t9" "リポジトリに components.md が無い"
     ng 7-10 "$t10" "リポジトリに components.md が無い"
@@ -3824,7 +3939,7 @@ import hashlib, json, os, re, subprocess, sys, tarfile
 EVAL_SET = ("eval/questions.jsonl", "eval/questions-review.md")
 MANIFEST = "corpus/manifest.yaml"
 TOOLS_DIR = "tools/podman-compose"
-DOTENV_MIN = (1, 2, 5)   # 勧告 GHSA-3f4c-pq79-c39p の修正版（docs/progress.md の表の35）
+DOTENV_MIN = (1, 2, 5)   # 勧告 GHSA-3f4c-pq79-c39p の修正版（docs/archive/progress-ver0.md の表の35）
 
 def fail(msg):
     print(msg)
@@ -4288,20 +4403,23 @@ def check_8_6(manual):
         fail("；".join(problems))
     print("「復元の検証」の項に 10 の手順が順に出ている。WSL ディストリを丸ごと持ち込む項がある")
 
-def check_8_7(manual, progress, limits):
+def check_8_7(manual, progress, limits, *more_progress):
+    # 「手順書に書く項目」の表は、進捗メモと、ver0 の進捗メモの移動先（9-6。あれば）の両方から読む。
     for p in (manual, progress, limits):
         if not os.path.isfile(p):
             fail("%s が無い" % p)
-    ptext = open(progress, encoding="utf-8").read()
-    m = re.search(r"^## 手順書に書く項目\n(.*?)(?=^## |^---$)", ptext, re.S | re.M)
-    if not m:
+    items, found_section = [], False
+    for p in (progress,) + tuple(x for x in more_progress if os.path.isfile(x)):
+        m = re.search(r"^## 手順書に書く項目\n(.*?)(?=^## |^---$|\Z)", open(p, encoding="utf-8").read(), re.S | re.M)
+        if not m:
+            continue
+        found_section = True
+        for line in m.group(1).split("\n"):
+            c = [x.strip() for x in line.strip().strip("|").split("|")]
+            if line.startswith("|") and len(c) >= 2 and c[0] not in ("項目", "") and not set(c[0]) <= set("-: "):
+                items.append(c[0])
+    if not found_section:
         fail("進捗メモに「手順書に書く項目」の節が無い")
-    items = []
-    for line in m.group(1).split("\n"):
-        c = [x.strip() for x in line.strip().strip("|").split("|")]
-        if line.startswith("|") and len(c) >= 2 and c[0] not in ("項目", "") and not set(c[0]) <= set("-: "):
-            items.append(c[0])
-    bullets = re.findall(r"^### (ステップ8で確かめること[^\n]*)", m.group(1), re.M)
     if len(items) < 20:
         fail("進捗メモの「手順書に書く項目」の表から読めた行が %d 件しか無い" % len(items))
     mtext = open(manual, encoding="utf-8").read()
@@ -4437,9 +4555,569 @@ step8() {
   fi
 
   step8_check 8-6 "$t6" "docs/持ち込み手順書.md"
-  step8_check 8-7 "$t7" "docs/持ち込み手順書.md" docs/progress.md "docs/既知の制限.md"
+  step8_check 8-7 "$t7" "docs/持ち込み手順書.md" docs/progress.md "docs/既知の制限.md" "$PROGRESS_ARCHIVE"
 
   rm -rf -- "$tmp"; STEP8_TMP=""
+}
+
+# ---- ステップ9の検査のうち、ホストの python3（標準ライブラリ）で行うもの ----
+# 成功したら補足を1行表示して終了コード0。失敗したら理由を表示して終了コード1。
+# 質問文、回答、題材の本文は表示しない（ID、件数、ファイル名だけ）。
+#   9-1 <サービス名> <ロックファイル> <イメージの中で調べた結果（JSON）>
+#   9-2 <scripts/lock.sh>
+#   new-subset <実行前の一覧>            実行のあとに増えた、絞った実行の run_id を表示する
+#   9-3 <run_id> <キー=プロンプトのファイル>...
+#   9-4 <採点の確認の置き場> <キー=プロンプトのファイル>...
+#   9-5 <run_id>
+#   9-6 <進捗メモ> <ver0 の進捗メモの移動先>   （標準入力：調べるファイルの一覧。NUL 区切り）
+#   9-7 <scripts/test.sh の出力> <終了コード> <テストの置き場>
+STEP9_PY="$(cat <<'PY'
+import csv, datetime, glob, hashlib, json, os, re, sys
+
+RESULTS = "eval/results"
+TRACES_DIR = "traces"
+UNSCORABLE = "採点不能"
+PROMPT_KEYS = ("faithfulness_statements", "faithfulness_nli", "refusal_judge")
+LAST_MOVED_ROW = 38        # ver0 の「人に決めてほしいこと」の表のうち、移動先に移した最後の番号（39 は未決で残す）
+LABELS = {"正答": True, "誤答": False}   # 人の読み → 「分からない」で止めたか
+
+
+class Fail(Exception):
+    pass
+
+
+def norm(name):
+    return re.sub(r"[-_.]+", "-", name).lower()
+
+
+def sha256_of(path):
+    try:
+        with open(path, "rb") as f:
+            return hashlib.sha256(f.read()).hexdigest()
+    except OSError as e:
+        raise Fail("%s を読めなかった: %s" % (path, e))
+
+
+def prompt_hashes(pairs):
+    out = {}
+    for pair in pairs:
+        key, _, path = pair.partition("=")
+        if not path:
+            raise Fail("config.yaml に prompts.%s が無い" % key)
+        out[key] = sha256_of(path)
+    if sorted(out) != sorted(PROMPT_KEYS):
+        raise Fail("プロンプトのキーが3つそろっていない")
+    return out
+
+
+def check_hashes(where, recorded, pairs, problems):
+    want = prompt_hashes(pairs)
+    if not isinstance(recorded, dict):
+        problems.append("%s に、プロンプトのハッシュ（prompt_sha256）が無い" % where)
+        return
+    for key in PROMPT_KEYS:
+        if recorded.get(key) != want[key]:
+            problems.append("%s の prompt_sha256.%s が、いまのファイルの SHA-256 と違う（または無い）" % (where, key))
+
+
+def load_json(path):
+    try:
+        with open(path, encoding="utf-8") as f:
+            data = json.load(f)
+    except (OSError, ValueError) as e:
+        raise Fail("%s を読めなかった: %s" % (path, e))
+    if not isinstance(data, dict):
+        raise Fail("%s が、JSON のオブジェクトではない" % path)
+    return data
+
+
+def load_csv(path, columns):
+    try:
+        with open(path, encoding="utf-8-sig", newline="") as f:
+            reader = csv.DictReader(f)
+            rows = list(reader)
+            have = reader.fieldnames or []
+    except (OSError, csv.Error) as e:
+        raise Fail("%s を読めなかった: %s" % (path, e))
+    missing = [c for c in columns if c not in have]
+    if missing:
+        raise Fail("%s に列が無い: %s" % (path, ", ".join(missing)))
+    return rows
+
+
+def cmd_9_1(service, lock_path, probe_path):
+    try:
+        with open(lock_path, encoding="utf-8") as f:
+            locked = {norm(m.group(1)): m.group(2) for m in re.finditer(r"^([A-Za-z0-9_.-]+)==([^\s\\;]+)", f.read(), re.M)}
+    except OSError as e:
+        raise Fail("%s を読めなかった: %s" % (lock_path, e))
+    if not locked:
+        raise Fail("%s から、パッケージを1つも読めなかった" % lock_path)
+    try:
+        with open(probe_path, encoding="utf-8") as f:
+            probe = json.loads(f.read().strip().split("\n")[-1])
+        inside = {norm(name): version for name, version in probe["packages"]}
+    except (OSError, ValueError, KeyError, IndexError, TypeError) as e:
+        raise Fail("%s のイメージの中を調べた結果を読めなかった: %s" % (service, type(e).__name__))
+    problems = []
+    missing = sorted(set(locked) - set(inside))
+    extra = sorted(set(inside) - set(locked))
+    differ = sorted(n for n in set(locked) & set(inside) if locked[n] != inside[n])
+    if missing:
+        problems.append("%s：ロックにあって、イメージに無い: %s" % (service, "、".join(missing[:6])))
+    if extra:
+        problems.append("%s：イメージにあって、ロックに無い: %s" % (service, "、".join(extra[:6])))
+    if differ:
+        problems.append("%s：版がロックと違う: %s" % (service, "、".join("%s（ロック %s、イメージ %s）" % (n, locked[n], inside[n]) for n in differ[:6])))
+    if probe.get("pip_importable") is not False:
+        problems.append("%s：イメージの中で pip を import できる" % service)
+    for key, label in (("pip_files", "pip のファイル"), ("bundled_wheels", "ensurepip に同梱の wheel")):
+        if not isinstance(probe.get(key), list):
+            problems.append("%s：%s の有無を調べられなかった" % (service, label))
+        elif probe[key]:
+            problems.append("%s：%s が残っている: %s" % (service, label, "、".join(probe[key][:4])))
+    return problems, "%s %d 件" % (service, len(locked))
+
+
+def cmd_9_2(lock_sh):
+    try:
+        with open(lock_sh, encoding="utf-8") as f:
+            text = f.read()
+    except OSError as e:
+        raise Fail("%s を読めなかった: %s" % (lock_sh, e))
+    days = re.search(r"^MIN_AGE_DAYS=(\d+)", text, re.M)
+    block = re.search(r"^EXCEPTIONS=\(\n(.*?)^\)", text, re.S | re.M)
+    if not days or not block:
+        raise Fail("%s から、MIN_AGE_DAYS か EXCEPTIONS を読めなかった" % lock_sh)
+    cutoff = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(days=int(days.group(1)))
+    problems, count = [], 0
+    for line in block.group(1).split("\n"):
+        line = line.strip()
+        if not line or line.startswith("#"):
+            continue
+        m = re.fullmatch(r'"([^|"]+)\|([^|"]+)\|([^"]+)"', line)
+        if not m:
+            raise Fail("%s の EXCEPTIONS の行を読めない: %s" % (lock_sh, line[:40]))
+        count += 1
+        try:
+            until = datetime.datetime.strptime(m.group(2), "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=datetime.timezone.utc)
+        except ValueError:
+            raise Fail("%s の EXCEPTIONS の日時を読めない: %s" % (lock_sh, m.group(2)))
+        if cutoff >= until:      # scripts/lock.sh が「もう要らない」と知らせるのと同じ条件
+            problems.append("%s の例外 %s（%s まで）は、期限を過ぎている（この行を消す。ロックは変わらない）" % (lock_sh, m.group(1), m.group(2)))
+    return problems, "例外 %d 行は、どれも期限の内" % count
+
+
+def cmd_new_subset(before_path):
+    with open(before_path, encoding="utf-8") as f:
+        before = set(f.read().split())
+    new = [n for n in sorted(os.listdir(RESULTS)) if n not in before and not n.startswith(".")
+           and os.path.isdir(os.path.join(RESULTS, n))]
+    if len(new) != 1 or not new[0].endswith("-subset"):
+        raise Fail("絞った実行の結果のディレクトリが、ちょうど1つ増えていない（増えたのは %d）" % len(new))
+    print(new[0])
+
+
+def cmd_9_3(run_id, *pairs):
+    scores = load_json(os.path.join(RESULTS, run_id, "scores.json"))
+    problems = []
+    config = scores.get("config") if isinstance(scores.get("config"), dict) else {}
+    recorded = (config.get("eval") or {}).get("prompt_sha256") if isinstance(config.get("eval"), dict) else None
+    check_hashes("scores.json の config.eval", recorded, pairs, problems)
+    return problems, "絞った実行（%s）の scores.json に、3つのプロンプトの SHA-256 が残り、いまのファイルと一致" % run_id
+
+
+def scan_traces(wanted):
+    found = {t: [] for t in wanted}
+    try:
+        names = sorted(n for n in os.listdir(TRACES_DIR) if n.endswith(".jsonl"))
+    except OSError as e:
+        raise Fail("トレースの置き場（%s）を読めなかった: %s" % (TRACES_DIR, e))
+    for name in names:
+        with open(os.path.join(TRACES_DIR, name), encoding="utf-8", errors="replace") as f:
+            for raw in f:
+                try:
+                    line = json.loads(raw)
+                except ValueError:
+                    continue
+                if isinstance(line, dict) and line.get("trace_id") in found:
+                    found[line["trace_id"]].append(line)
+    return found
+
+
+def cmd_9_5(run_id):
+    scores = load_json(os.path.join(RESULTS, run_id, "scores.json"))
+    rows = load_csv(os.path.join(RESULTS, run_id, "per_question.csv"), ["id", "answerable", "trace_id", "source_count"])
+    problems = []
+    counts = scores.get("counts")
+    if not isinstance(counts, dict):
+        raise Fail("scores.json に counts（件数）が無い")
+    try:
+        numbers = {r["id"]: int(r["source_count"]) for r in rows}
+    except ValueError:
+        raise Fail("per_question.csv の source_count に、整数でない値がある")
+    if any(n < 0 for n in numbers.values()):
+        problems.append("per_question.csv の source_count に、負の値がある")
+    unanswerable = [r for r in rows if r.get("answerable") == "false"]
+    if not unanswerable:
+        raise Fail("絞った実行に、答えの無い質問が入っていない")
+    for key, want in (("unanswerable", len(unanswerable)),
+                      ("unanswerable_with_sources", sum(1 for r in unanswerable if numbers[r["id"]] > 0))):
+        if counts.get(key) != want or isinstance(counts.get(key), bool):
+            problems.append("scores.json の counts.%s（%s）が、per_question.csv から数えた値（%d）と違う" % (key, counts.get(key), want))
+    traces = scan_traces({r["trace_id"] for r in rows})
+    for r in rows:
+        lines = traces.get(r["trace_id"]) or []
+        if len(lines) != 1:
+            problems.append("%s の trace_id の行が、traces/ に %d 行ある（1行のはず）" % (r["id"], len(lines)))
+        elif not isinstance(lines[0].get("sources"), list) or len(lines[0]["sources"]) != numbers[r["id"]]:
+            problems.append("%s の source_count（%d）が、トレースの sources の数と違う" % (r["id"], numbers[r["id"]]))
+    return problems, "答えの無い質問 %d 問のうち、出典を付けたのは %s 問（per_question.csv とトレースから数え直した値と一致）" % (
+        len(unanswerable), counts.get("unanswerable_with_sources"))
+
+
+def cmd_9_4(folder, *pairs):
+    result = load_json(os.path.join(folder, "result.json"))
+    problems = []
+    config = result.get("config") if isinstance(result.get("config"), dict) else {}
+    recorded = (config.get("eval") or {}).get("prompt_sha256") if isinstance(config.get("eval"), dict) else None
+    check_hashes("result.json の config.eval", recorded, pairs, problems)
+    if problems:
+        problems.append("プロンプトを変えたあとは、scripts/eval.sh judge-check を実行し直す")
+
+    # 「分からない」の判定：人の読み（refusal-labels.csv）と、判定の明細（refusal-rows.csv）
+    labels = load_csv(os.path.join(folder, "refusal-labels.csv"), ["run_id", "question_id", "human_label"])
+    rows = load_csv(os.path.join(folder, "refusal-rows.csv"), ["run_id", "question_id", "human_label", "judge_label", "match"])
+    want = sorted((r["run_id"], r["question_id"], r["human_label"].strip()) for r in labels)
+    if any(label not in LABELS for _, _, label in want):
+        problems.append("refusal-labels.csv の human_label に、正答・誤答のどちらでもない値（または空欄）がある")
+    if sorted((r["run_id"], r["question_id"], r["human_label"]) for r in rows) != want:
+        problems.append("refusal-rows.csv の行（実行・質問・人の読み）が、refusal-labels.csv と違う")
+    matched = unscorable = 0
+    for r in rows:
+        if r["judge_label"] == UNSCORABLE:
+            unscorable += 1
+            agree = False
+        elif r["judge_label"] in LABELS:
+            agree = r["judge_label"] == r["human_label"]
+        else:
+            problems.append("refusal-rows.csv の judge_label に、正答・誤答・採点不能のどれでもない値がある")
+            continue
+        matched += agree
+        if r["match"] != ("true" if agree else "false"):
+            problems.append("refusal-rows.csv の %s %s の match が、2つの欄の比較と違う" % (r["run_id"], r["question_id"]))
+    block = result.get("refusal")
+    if not isinstance(block, dict):
+        problems.append("result.json に refusal が無い")
+    else:
+        for key, value in (("total", len(rows)), ("matched", matched), ("unscorable", unscorable)):
+            if block.get(key) != value or isinstance(block.get(key), bool):
+                problems.append("result.json の refusal.%s（%s）が、明細から数えた値（%d）と違う" % (key, block.get(key), value))
+
+    # 忠実性：記録済みの回答（recorded）と、検証用の回答（case）
+    frows = load_csv(os.path.join(folder, "faithfulness-rows.csv"), ["kind", "id", "score", "planted", "planted_unsupported", "passed"])
+    recorded_rows = [r for r in frows if r["kind"] == "recorded"]
+    case_rows = [r for r in frows if r["kind"] == "case"]
+    if len(recorded_rows) + len(case_rows) != len(frows):
+        problems.append("faithfulness-rows.csv の kind に、recorded・case のどちらでもない値がある")
+    if len(recorded_rows) < 2:
+        problems.append("faithfulness-rows.csv に、記録済みの回答（recorded）が %d 行しか無い（2回ぶんが要る）" % len(recorded_rows))
+    if len(case_rows) < 5:
+        problems.append("faithfulness-rows.csv に、検証用の回答（case）が %d 行しか無い（5 件が要る）" % len(case_rows))
+    for r in frows:
+        if r["score"] != UNSCORABLE:
+            try:
+                if not 0 <= float(r["score"]) <= 1:
+                    raise ValueError
+            except ValueError:
+                problems.append("faithfulness-rows.csv の %s の score が、0〜1 の数でも「%s」でもない" % (r["id"], UNSCORABLE))
+        if r["passed"] not in ("true", "false"):
+            problems.append("faithfulness-rows.csv の %s の passed が、true・false のどちらでもない" % r["id"])
+    for r in case_rows:
+        try:
+            planted, unsupported = int(r["planted"]), int(r["planted_unsupported"])
+        except ValueError:
+            problems.append("faithfulness-rows.csv の %s の planted の欄が、整数ではない" % r["id"])
+            continue
+        if (r["passed"] == "true") != (planted > 0 and planted == unsupported):
+            problems.append("faithfulness-rows.csv の %s の passed が、planted の欄と合わない" % r["id"])
+    for r in recorded_rows:
+        if (r["passed"] == "true") != (r["score"] != UNSCORABLE and abs(float(r["score"]) - 1.0) < 1e-6):
+            problems.append("faithfulness-rows.csv の %s の passed が、score と合わない（1.0 のときだけ true）" % r["id"])
+    block = result.get("faithfulness")
+    if not isinstance(block, dict):
+        problems.append("result.json に faithfulness が無い")
+    else:
+        for key, part in (("recorded", recorded_rows), ("cases", case_rows)):
+            sub = block.get(key)
+            want_pair = {"total": len(part), "passed": sum(1 for r in part if r["passed"] == "true")}
+            if not isinstance(sub, dict) or any(sub.get(k) != v or isinstance(sub.get(k), bool) for k, v in want_pair.items()):
+                problems.append("result.json の faithfulness.%s の件数が、明細から数えた値（%d 件中 %d 件）と違う"
+                                % (key, want_pair["total"], want_pair["passed"]))
+    code = result.get("code")
+    if not isinstance(code, dict) or not code.get("commit"):
+        problems.append("result.json に code.commit が無い")
+    passed = lambda part: sum(1 for r in part if r["passed"] == "true")
+    return problems, "「分からない」の判定：%d 件中 %d 件が人の読みと一致（採点不能 %d）。忠実性：記録済みの回答 %d 件中 %d 件が 1.0、検証用の回答 %d 件中 %d 件で、混ぜた主張がすべて「根拠なし」。プロンプトは、いまのファイルと同じ" % (
+        len(rows), matched, unscorable, len(recorded_rows), passed(recorded_rows), len(case_rows), passed(case_rows))
+
+
+def cmd_9_6(progress, archive):
+    problems = []
+    try:
+        with open(archive, encoding="utf-8") as f:
+            old = f.read()
+    except OSError:
+        raise Fail("%s が無い（ver0 の記録の移動先）" % archive)
+    try:
+        with open(progress, encoding="utf-8") as f:
+            new = f.read()
+    except OSError as e:
+        raise Fail("%s を読めなかった: %s" % (progress, e))
+    missing = [n for n in range(1, 9) if not re.search(r"^### ステップ%d\s*$" % n, old, re.M)]
+    if missing:
+        problems.append("%s に、ステップの記録の見出しが無い: %s" % (archive, "、".join(map(str, missing))))
+    if not re.search(r"^## 人に決めてほしいこと", old, re.M) or not re.search(r"^\| %d \|" % LAST_MOVED_ROW, old, re.M):
+        problems.append("%s に、ver0 の「人に決めてほしいこと」の表（%d まで）が無い" % (archive, LAST_MOVED_ROW))
+    heads = re.findall(r"^## (.+?)\s*$", new, re.M)
+    for word in ("いまの状態", "人に決めてほしいこと", "手順書に書く項目", "申し送り", "記録"):
+        if not any(h.startswith(word) for h in heads):
+            problems.append("%s に、見出し「## %s」が無い" % (progress, word))
+    left = sorted(set(re.findall(r"^### ステップ([1-8])\s*$", new, re.M)))
+    if left:
+        problems.append("%s に、ver0 のステップの記録の節が残っている: %s" % (progress, "、".join(left)))
+    moved_rows = [m for m in re.findall(r"^\| (\d+) \| \d{4}-\d{2}-\d{2} \|", new, re.M) if int(m) <= LAST_MOVED_ROW]
+    if moved_rows:
+        problems.append("%s の表に、移したはずの行（%d 以下）が残っている: %s" % (progress, LAST_MOVED_ROW, "、".join(moved_rows[:8])))
+    # 移した表（1〜LAST_MOVED_ROW）を、進捗メモの名前で指す記述が残っていないこと
+    stale, scanned = [], 0
+    for raw in sys.stdin.buffer.read().split(b"\0"):
+        if not raw:
+            continue
+        path = os.fsdecode(raw)
+        try:
+            with open(path, encoding="utf-8", errors="ignore") as f:
+                lines = f.read().split("\n")
+        except OSError:
+            continue
+        scanned += 1
+        for number, line in enumerate(lines, 1):
+            for m in re.finditer(r"docs/progress\.md[^。\n]*?表の ?(\d+)", line):
+                if int(m.group(1)) <= LAST_MOVED_ROW:
+                    stale.append("%s の %d 行目" % (path, number))
+    if scanned == 0:
+        raise Fail("調べるファイルを1つも受け取れなかった")
+    if stale:
+        problems.append("移した表を docs/progress.md の名前で指す記述が %d か所ある: %s" % (len(stale), "、".join(stale[:6])))
+    return problems, "%s に ver0 のステップ1〜8の記録と表（1〜%d）がある。%s は %d 行で、ver0 の記録の節が無い。古い置き場を指す記述は、%d ファイルのどこにも無い" % (
+        archive, LAST_MOVED_ROW, progress, new.count("\n"), scanned)
+
+
+def cmd_9_7(out_path, code, tests_dir):
+    try:
+        with open(out_path, encoding="utf-8", errors="replace") as f:
+            text = f.read()
+    except OSError as e:
+        raise Fail("scripts/test.sh の出力を読めなかった: %s" % e)
+    tail = " ／ ".join(l.strip() for l in text.strip().split("\n")[-3:])[:300]
+    if code != "0":
+        raise Fail("scripts/test.sh が終了コード %s で終わった: %s" % (code, tail))
+    ran = re.findall(r"^Ran (\d+) tests? in", text, re.M)
+    if not ran or int(ran[-1]) < 1 or not re.search(r"^OK\b", text, re.M):
+        raise Fail("scripts/test.sh の出力から、通ったテストの数を読めなかった: %s" % tail)
+    files = sorted(glob.glob(os.path.join(tests_dir, "**", "test_*.py"), recursive=True))
+    targets = []
+    for path in files:
+        with open(path, encoding="utf-8") as f:
+            body = f.read()
+        if re.search(r"ragstack\.eval\.(judge|judge_check)\b|from ragstack\.eval import .*\bjudge", body):
+            targets.append(path)
+    problems = []
+    if not targets:
+        problems.append("%s の下に、採点のコード（ragstack.eval.judge、judge_check）を対象にしたテストが無い" % tests_dir)
+    return problems, "テスト %s 件が通った（テストのファイル %d 個。採点のコードを対象にしたものは %d 個）" % (ran[-1], len(files), len(targets))
+
+
+def main():
+    cmd, args = sys.argv[1], sys.argv[2:]
+    try:
+        if cmd == "new-subset":
+            cmd_new_subset(*args)
+            return 0
+        table = {"9-1": cmd_9_1, "9-2": cmd_9_2, "9-3": cmd_9_3, "9-4": cmd_9_4, "9-5": cmd_9_5, "9-6": cmd_9_6,
+                 "9-7": cmd_9_7}
+        problems, detail = table[cmd](*args)
+    except Fail as e:
+        print(e)
+        return 1
+    except Exception as e:
+        print("検査を実行できなかった: %s: %s" % (type(e).__name__, e))
+        return 1
+    if problems:
+        print("\n".join(list(dict.fromkeys(problems))[:8]))
+        return 1
+    print(detail)
+    return 0
+
+
+sys.exit(main())
+PY
+)"
+
+# 検証（9-3・9-5）が作った、絞った実行の結果を消す。消すのは、実行の前には無かった、名前が -subset で終わるものだけ。
+step9_remove_subset() {
+  local name
+  [ -n "$STEP9_TMP" ] && [ -f "${STEP9_TMP}/before.txt" ] || return 0
+  for name in eval/results/*-subset; do
+    [ -d "$name" ] || continue
+    grep -qxF -- "${name##*/}" "${STEP9_TMP}/before.txt" && continue
+    rm -rf -- "$name"
+  done
+  return 0
+}
+
+step9() {
+  local t1 t2 t3 t4 t5 t6 t7 out rc svc has_build has_profiles img def lock bad notes n key path pairs=() ids id_a id_b run_id
+  local running_image image_id
+  echo "== ステップ9：版の更新と採点の直し（完了条件1） =="
+
+  STEP9_TMP="$(mktemp -d)"
+
+  t1="3つの自作イメージが新しいロックと一致し、イメージの中に pip が無い"
+  t2="期限を過ぎた例外が scripts/lock.sh に無い。components.md の要確認と不適合が0件"
+  t3="忠実性の2つのプロンプトと「分からない」の判定のプロンプトが prompts/ にあり、scores.json の設定に、使ったプロンプトのハッシュが残る"
+  t4="採点の確認用の入力（8.2）を採点した結果のファイルがあり、一致した件数が載っている"
+  t5="scores.json に、答えの無い質問に出典を付けた件数（8.3）がある"
+  t6="ver0 の記録が ${PROGRESS_ARCHIVE} に移され、docs/progress.md に「いまの状態」、未決の事項、有効な申し送りだけが残っている。検査が読む箇所の移動先も直っている"
+  t7="直した採点のコードに単体テストがあり、コンテナの中で1コマンドで通る"
+
+  # 9-1 自作イメージ（compose.yaml の build: つきのサービス）ごとに、ネットワークなしのコンテナの中で、入っている
+  #     パッケージの一覧を出し、ロックファイルと過不足なく一致することを見る。pip は、本体（モジュール、実行ファイル）も、
+  #     Python に同梱の wheel（ensurepip/_bundled/）も無いこと。動いている rag-api が、いまのイメージから作られていること。
+  bad=""; notes=""; n=0
+  while IFS=$'\t' read -r svc has_build has_profiles img def; do
+    [ "$has_build" = "1" ] || continue
+    n=$((n + 1))
+    lock="$(dirname "$def")/requirements.lock"
+    if ! podman image exists "$img" 2>/dev/null; then
+      bad="${bad}${svc} のイメージ（${img}）が無い"$'\n'
+      continue
+    fi
+    podman run --rm --network none --entrypoint python "$img" -c '
+import glob, importlib.metadata as md, importlib.util, json, os, sysconfig
+stdlib = sysconfig.get_paths()["stdlib"]
+places = {os.path.dirname(p) for p in (sysconfig.get_paths()["scripts"], "/usr/local/bin/x", "/usr/bin/x")}
+print(json.dumps({
+    "packages": sorted([d.metadata["Name"], d.version] for d in md.distributions()),
+    "pip_importable": importlib.util.find_spec("pip") is not None,
+    "pip_files": sorted(p for place in places for p in glob.glob(os.path.join(place, "pip*"))),
+    "bundled_wheels": sorted(glob.glob(os.path.join(stdlib, "ensurepip", "_bundled", "*.whl"))),
+}))' >"${STEP9_TMP}/probe-${svc}.json" 2>/dev/null </dev/null
+    if out="$(python3 -c "$STEP9_PY" 9-1 "$svc" "$lock" "${STEP9_TMP}/probe-${svc}.json" 2>&1)"; then
+      notes="${notes}${notes:+、}${out}"
+    else
+      bad="${bad}${out}"$'\n'
+    fi
+    if [ "$has_profiles" = "0" ]; then
+      running_image="$(podman inspect "$svc" --format '{{.Image}}' 2>/dev/null)"
+      image_id="$(podman image inspect "$img" --format '{{.Id}}' 2>/dev/null)"
+      if [ -z "$running_image" ] || [ "$running_image" != "$image_id" ]; then
+        bad="${bad}動いている ${svc} のコンテナが、いまのイメージ（${image_id:0:12}）から作られていない（${running_image:0:12}）。podman compose up -d --force-recreate ${svc} で作り直す"$'\n'
+      fi
+    fi
+  done < <(compose_service_table)
+  if [ "$n" -ne 3 ]; then
+    ng 9-1 "$t1" "compose.yaml の自作イメージが ${n} 個（3つのはず）"
+  elif [ -n "$bad" ]; then
+    ng 9-1 "$t1" "$bad"
+  else
+    ok 9-1 "${t1}（${notes}。pip の本体と、同梱の wheel は、どのイメージにも無い。動いている rag-api は、いまのイメージ）"
+  fi
+
+  # 9-2 期限を過ぎた例外が scripts/lock.sh に無い（判定は scripts/lock.sh と同じ：いまの MIN_AGE_DAYS 日前が、例外の日時以降）。
+  #     日がたつと × になる。そのときは行を消す（その版は、例外なしで選ばれるようになっているので、ロックは変わらない）。
+  #     components.md は 7-9 と同じ読み方で、要確認と不適合が無いこと。pip の行が無いこと。
+  bad=""; notes=""
+  if out="$(python3 -c "$STEP9_PY" 9-2 scripts/lock.sh 2>&1)"; then notes="$out"; else bad="${out}"$'\n'; fi
+  if [ ! -f components.md ]; then
+    bad="${bad}リポジトリに components.md が無い"$'\n'
+  else
+    if out="$(python3 -c "$STEP7_PY" check 7-9 components.md 2>&1)"; then
+      notes="${notes}、components.md：${out}"
+    else
+      bad="${bad}components.md：${out}"$'\n'
+    fi
+    if grep -Eq '^\| *pip *\|' components.md; then
+      bad="${bad}components.md に pip の行がある（イメージから消したあとに、scripts/make-components.sh で作り直す）"$'\n'
+    fi
+  fi
+  if [ -n "$bad" ]; then ng 9-2 "$t2" "$bad"; else ok 9-2 "${t2}（${notes}。pip の行は無い）"; fi
+
+  # 9-3 3つのプロンプトが prompts/ の下にあり、本文がコードに重複していない（3-6・5-8 と同じ照らし方）。
+  #     答えのある質問と無い質問を1問ずつ流し（5-1 と同じ選び方）、その scores.json に、プロンプトのハッシュが残ること。
+  # 9-5 同じ実行の scores.json に、答えの無い質問に出典を付けた件数があること。作った結果は消す。
+  bad=""
+  for key in faithfulness_statements faithfulness_nli refusal_judge; do
+    path="$(cfg_get prompts "$key")"
+    pairs+=("${key}=${path}")
+    case "$path" in
+      prompts/*)
+        out="$(target_files | python3 -c "$STEP3_PY" prompt "$path" 2>&1)" || bad="${bad}prompts.${key}：${out}"$'\n' ;;
+      "") bad="${bad}config.yaml に prompts.${key} が無い"$'\n' ;;
+      *)  bad="${bad}config.yaml の prompts.${key}（${path}）が、prompts/ の下を指していない"$'\n' ;;
+    esac
+  done
+  run_id=""
+  if [ -n "$bad" ]; then
+    ng 9-3 "$t3" "$bad"
+    ng 9-5 "$t5" "プロンプトがそろっていないので、絞った実行をしていない"
+  elif [ ! -x scripts/eval.sh ] || ! ids="$(python3 -c "$STEP5_PY" pick-ids 2>&1)"; then
+    ng 9-3 "$t3" "絞った実行を始められなかった: ${ids:-scripts/eval.sh が無い}"
+    ng 9-5 "$t5" "絞った実行を始められなかった"
+  else
+    read -r id_a id_b <<<"$ids"
+    python3 -c "$STEP5_PY" list >"${STEP9_TMP}/before.txt" 2>/dev/null
+    timeout "$STEP5_RUN_LIMIT" scripts/eval.sh run --ids "$id_a" "$id_b" >"${STEP9_TMP}/run.out" 2>&1 </dev/null
+    rc="$?"
+    if [ "$rc" -ne 0 ] || ! run_id="$(python3 -c "$STEP9_PY" new-subset "${STEP9_TMP}/before.txt" 2>&1)"; then
+      out="絞った eval run が完走しなかった（終了コード ${rc}）: $(tail -n 3 "${STEP9_TMP}/run.out" | cut -c1-300)${run_id:+ ／ ${run_id}}"
+      ng 9-3 "$t3" "$out"
+      ng 9-5 "$t5" "$out"
+    else
+      check_cmd 9-3 "$t3" python3 -c "$STEP9_PY" 9-3 "$run_id" "${pairs[@]}"
+      check_cmd 9-5 "$t5" python3 -c "$STEP9_PY" 9-5 "$run_id"
+    fi
+    step9_remove_subset
+  fi
+
+  # 9-4 採点の確認（scripts/eval.sh judge-check。検証の外で実行する）の結果。件数を明細から数え直し、使ったプロンプトが
+  #     いまのファイルと同じことを見る。合否の数値（18 件以上、など）は検査にしない（ver1.0 の指示書8.2：直しは2周まで。
+  #     届かなければ、記録して進む。この採点で進めるかは、人が決める）。
+  check_cmd 9-4 "$t4" python3 -c "$STEP9_PY" 9-4 eval/results/judge-check "${pairs[@]}"
+
+  # 9-6 進捗メモの整理。移した表（1〜38）を、進捗メモの名前で指す記述が、コード・スクリプト・設定と、
+  #     文書（README、既知の制限、手順書、部品一覧）に残っていないこと。8-7 の判定が、新しい置き場で通ること。
+  if out="$({ target_files; printf '%s\0' ./README.md ./components.md ./docs/既知の制限.md ./docs/持ち込み手順書.md; } \
+      | python3 -c "$STEP9_PY" 9-6 docs/progress.md "$PROGRESS_ARCHIVE" 2>&1)"; then
+    if bad="$(python3 -c "$STEP8_PY" check 8-7 "docs/持ち込み手順書.md" docs/progress.md "docs/既知の制限.md" "$PROGRESS_ARCHIVE" 2>&1)"; then
+      ok 9-6 "${t6}（$(one_line "$out")。8-7 の判定：$(one_line "$bad")）"
+    else
+      ng 9-6 "$t6" "8-7 の判定が、新しい置き場で通らない: ${bad}"
+    fi
+  else
+    ng 9-6 "$t6" "$out"
+  fi
+
+  # 9-7 単体テスト（scripts/test.sh。eval のイメージの中で、ネットワークなしで動く）
+  if [ ! -x scripts/test.sh ]; then
+    ng 9-7 "$t7" "scripts/test.sh が無い（または実行できない）"
+  else
+    timeout 600 scripts/test.sh >"${STEP9_TMP}/test.out" 2>&1 </dev/null
+    rc="$?"
+    check_cmd 9-7 "$t7" python3 -c "$STEP9_PY" 9-7 "${STEP9_TMP}/test.out" "$rc" tests
+  fi
+
+  rm -rf -- "$STEP9_TMP"; STEP9_TMP=""
 }
 
 usage() {
@@ -4459,9 +5137,16 @@ add_step() {
   for s in "${steps[@]}"; do [ "$s" = "$1" ] && return; done
   steps+=("$1")
 }
+deferred=()
 for arg in "$@"; do
   if [ "$arg" = "all" ]; then
-    for s in "${IMPLEMENTED_STEPS[@]}"; do add_step "$s"; done
+    for s in "${IMPLEMENTED_STEPS[@]}"; do
+      if printf '%s\n' "${DEFERRED_STEPS[@]}" | grep -qx "$s"; then
+        deferred+=("$s")
+      else
+        add_step "$s"
+      fi
+    done
     continue
   fi
   found=0
@@ -4474,6 +5159,19 @@ always
 for s in "${steps[@]}"; do
   echo
   "$s"
+done
+# all から外してあるステップ（名指しされていれば、上で実行済み）
+for s in "${deferred[@]}"; do
+  printf '%s\n' "${steps[@]}" | grep -qx "$s" && continue
+  echo
+  case "$s" in
+    step8)
+      echo "== ステップ8：持ち込み（完了条件6） =="
+      for id in "${DEFERRED_STEP8_IDS[@]}"; do
+        printf -- '－ %s ステップ14で確かめる\n' "$id"
+        na_count=$((na_count + 1))
+      done ;;
+  esac
 done
 
 echo

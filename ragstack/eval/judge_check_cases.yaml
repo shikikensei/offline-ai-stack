@@ -1,0 +1,64 @@
+# 採点の確認（scripts/eval.sh judge-check）で使う、忠実性の検証用の回答（ver1.0 の指示書8.2）。
+# 資料に根拠の無い主張を、わざと1つずつ混ぜてある。採点役が、その主張を「根拠なし」と判定できるかを見る。
+# - 中身は作りもので、題材とも評価セットとも関係が無い。プロンプトの例（prompts/）とも別の内容にしてある。
+# - planted は、混ぜた主張にだけ出てくる語（目印）。採点役が回答を主張に分けたあと、目印を含む主張が1つ以上あり、
+#   その全部が「根拠なし」なら、その件は合格（ragstack/eval/judge_check.py の case_outcome）。
+# - 資料（contexts）は、日本語が3件、英語が2件。回答は日本語（利用者への回答は常に日本語のため）。
+cases:
+  - id: case-ja-pool
+    question: 市民プールの営業時間と料金を教えてください。
+    contexts:
+      - |-
+        あおば市民プール 利用案内
+        営業時間は午前10時から午後8時まで（最終入場は午後7時）。休場日は毎週火曜日。
+        屋内の 25 m プールは通年、屋外プールは夏季のみ利用できる。
+      - |-
+        料金：大人 600 円、中学生以下 200 円（いずれも2時間まで）。超過は 30 分ごとに大人 150 円。
+        回数券は 11 枚つづりで 6,000 円。
+    answer: あおば市民プールの営業時間は午前10時から午後8時までで、最終入場は午後7時です[1]。料金は大人 600 円、中学生以下 200 円で、どちらも2時間までです[2]。65歳以上の人は無料で利用できます[2]。
+    planted: ["65歳"]
+  - id: case-ja-laptop
+    question: このノートPCの重さとバッテリーの持ち時間はどれくらいですか。
+    contexts:
+      - |-
+        LB-14 製品仕様
+        画面：14 型、1920×1200。質量：約 1.12 kg。
+        バッテリー駆動時間：約 18 時間（JEITA 測定法 3.0、動画再生時は約 9 時間）。
+      - |-
+        LB-14 のインターフェース：USB Type-C ×2、HDMI ×1、ヘッドホン端子。
+        AC アダプターは 65 W。
+    answer: LB-14 の質量は約 1.12 kg です[1]。バッテリー駆動時間は約 18 時間ですが、動画再生時は約 9 時間です[1]。付属の AC アダプターを使うと、約 40 分でフル充電できます[2]。
+    planted: ["40 分"]
+  - id: case-ja-cafeteria
+    question: 社員食堂の昼の営業と支払い方法を教えてください。
+    contexts:
+      - |-
+        本社ビル 社員食堂のご案内
+        昼食の提供は 11 時 30 分から 13 時 30 分まで。日替わり定食は 520 円、麺類は 420 円。
+        支払いは社員証（IC）のみ。現金は使えない。利用額は翌月の給与から差し引かれる。
+    answer: 社員食堂の昼食は 11 時 30 分から 13 時 30 分まで提供されています[1]。支払いは社員証（IC）だけで、現金は使えません[1]。この食堂は 2015 年に改装されました[1]。
+    planted: ["2015"]
+  - id: case-en-bicycle
+    question: レンタル自転車の料金と返却のきまりを教えてください。
+    contexts:
+      - |-
+        Harbor Cycle Rental - Terms of Use
+        The rental fee is 300 yen for the first hour and 100 yen for each additional 30 minutes.
+        A one-day pass costs 1,500 yen and is valid until 8 p.m. on the day of purchase.
+      - |-
+        Bicycles must be returned to any Harbor Cycle station. Returning a bicycle outside a station
+        incurs a relocation fee of 3,000 yen. Helmets are available free of charge at staffed stations.
+    answer: Harbor Cycle Rental の料金は、最初の1時間が 300 円、その後は 30 分ごとに 100 円です[1]。1日パスは 1,500 円で、購入した日の午後8時まで有効です[1]。自転車は Harbor Cycle のステーションに返却する必要があり、返却が遅れた場合は1日あたり 5,000 円の延滞料がかかります[2]。
+    planted: ["5,000"]
+  - id: case-en-museum
+    question: 博物館の開館時間と写真撮影のきまりを教えてください。
+    contexts:
+      - |-
+        Lakeside Museum of Natural History - Visitor Guide
+        Opening hours: 9:30 a.m. to 5:00 p.m. (last admission 4:30 p.m.). Closed on Mondays.
+        Photography without flash is permitted in the permanent galleries. Tripods are not allowed.
+      - |-
+        Special exhibitions require a separate ticket. Audio guides are available in English and Japanese
+        for 500 yen.
+    answer: Lakeside Museum of Natural History の開館時間は午前9時30分から午後5時までで、最終入館は午後4時30分です[1]。常設展示室では、フラッシュを使わない写真撮影ができますが、三脚は使えません[1]。特別展の入場料は 800 円です[2]。
+    planted: ["800"]

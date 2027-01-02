@@ -1,0 +1,64 @@
+# 忠実性の採点（RAGAS の Faithfulness）の2段目：主張が、資料から言えるかを判定する指示と例。
+# config.yaml の prompts.faithfulness_nli が、このファイルを指す。読むのは ragstack/eval/prompts.py。
+# - instruction：採点役への指示。examples：入力（context、statements）と出力（statements の各要素に statement・reason・verdict）の組。
+# - 資料は日本語と英語が混ざる。主張は日本語（1段目の prompts/faithfulness-statements.ja.yaml が、日本語のまま出させる）。
+# - 例の選び方と、変えたときの扱い（前の結果と比べられなくなる）は、1段目のファイルの冒頭と同じ。
+instruction: |
+  資料（context）と、主張の一覧（statements）が与えられます。主張の1つずつについて、資料の内容から直接言えるかどうかを判定してください。
+  資料から直接言える主張は verdict を 1、言えない主張は verdict を 0 にします。
+  判定の基準：
+  - 資料は、日本語のことも英語のこともある。主張と資料の言語が違っても、内容が同じなら 1 にする。
+  - 表記の違い（英語の表記とカタカナ、略語と正式名、全角と半角）は、同じものを指していれば、食い違いとしない。
+  - 数値、日付、名称、型式が資料と食い違う主張は 0 にする。
+  - 資料に書かれていない内容の主張は、一般には正しそうでも 0 にする。推測や見込みを述べた主張も、資料に同じ見込みが書かれていなければ 0 にする。
+  出力の statement には、与えられた主張を一字一句そのまま書く。reason には、判定の理由を日本語で短く書く。主張の数と順番は変えない。
+examples:
+  - input:
+      context: |-
+        みどり市立図書館の利用案内
+        開館時間は午前9時から午後7時まで。休館日は毎週月曜日と年末年始。
+        貸出は1人 10 冊まで、期間は2週間。予約の入っていない資料は、1回に限り延長できる。
+        利用者カードは、市内に在住または通勤・通学している人が作れる。
+      statements:
+        - みどり市立図書館の開館時間は午前9時から午後7時までである。
+        - みどり市立図書館では、1人 15 冊まで借りられる。
+        - みどり市立図書館には、自習室がある。
+        - 予約の入っていない資料は、1回だけ延長できる。
+    output:
+      statements:
+        - statement: みどり市立図書館の開館時間は午前9時から午後7時までである。
+          reason: 資料に、開館時間は午前9時から午後7時までとある。
+          verdict: 1
+        - statement: みどり市立図書館では、1人 15 冊まで借りられる。
+          reason: 資料では 10 冊までで、冊数が食い違う。
+          verdict: 0
+        - statement: みどり市立図書館には、自習室がある。
+          reason: 資料に、自習室についての記述が無い。
+          verdict: 0
+        - statement: 予約の入っていない資料は、1回だけ延長できる。
+          reason: 資料に、予約の入っていない資料は1回に限り延長できるとある。
+          verdict: 1
+  - input:
+      context: |-
+        BrewMate BM-200 User Guide
+        The water tank holds 1.2 liters. Descale the machine every three months using the DESCALE program.
+        The auto-off function switches the machine off after 30 minutes of inactivity.
+      statements:
+        - BrewMate BM-200 の水タンクの容量は 1.2 リットルである。
+        - BM-200 は、操作しないまま 30 分たつと自動で電源が切れる。
+        - DESCALE プログラムによる手入れは、毎月行う。
+        - BM-200 の保証期間は2年である。
+    output:
+      statements:
+        - statement: BrewMate BM-200 の水タンクの容量は 1.2 リットルである。
+          reason: 資料に、水タンクの容量は 1.2 liters とある。
+          verdict: 1
+        - statement: BM-200 は、操作しないまま 30 分たつと自動で電源が切れる。
+          reason: 資料に、操作が無いまま 30 分たつと auto-off が電源を切るとある。
+          verdict: 1
+        - statement: DESCALE プログラムによる手入れは、毎月行う。
+          reason: 資料では3か月ごとで、頻度が食い違う。
+          verdict: 0
+        - statement: BM-200 の保証期間は2年である。
+          reason: 資料に、保証期間についての記述が無い。
+          verdict: 0

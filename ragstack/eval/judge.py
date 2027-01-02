@@ -4,25 +4,27 @@
   RAGAS の利用統計は、環境変数 RAGAS_DO_NOT_TRACK=true で止めている（compose.yaml と Containerfile）。
 - RAGAS は 0.4.4 の ragas.metrics.collections を、1問ずつ ascore で呼ぶ。1問あたりの LLM の呼び出しは、
   忠実性 2、文脈の適合率は文脈1件につき 1、文脈の再現率 1、回答の関連性 3（ほかに埋め込み）。
+- 忠実性の2つのプロンプト（回答を主張に分ける、主張を資料と照らす）は、RAGAS のプロンプトのクラスを継承し、
+  指示と例を prompts/ の日本語のものに差し替える（ver1.0 の指示書8.2。RAGAS の文書「Modifying prompts in metrics」
+  の方法）。主張を日本語のまま出させて、訳し違いによる誤判定を避ける。ほかの3指標のプロンプトは、RAGAS の既定のまま。
 - 採点役の出力を解析できないなどで点が出なかったときは、0 点にせず「採点不能」にする（指示書8.2）。
-- 「分からない」の判定用の指示文は、prompts/ のファイルに日本語で書く（config.yaml の prompts.refusal_judge）。
+- 指示文は、どれも prompts/ のファイルに置く（読むのは ragstack/eval/prompts.py）。
 """
 
 import time
 from pathlib import Path
 
 import openai
-from pydantic import BaseModel
+from pydantic import BaseModel, ValidationError
 from ragas.embeddings.base import embedding_factory
 from ragas.llms import llm_factory
 from ragas.metrics.collections import AnswerRelevancy, ContextPrecision, ContextRecall, Faithfulness
+from ragas.metrics.collections.faithfulness.util import NLIStatementPrompt, StatementGeneratorPrompt
 
-from ..config import ConfigError, require
+from ..config import ConfigError
 from .metrics import UNSCORABLE, as_score
+from .prompts import fill_refusal, load_faithfulness_spec, load_refusal_template
 from .settings import EvalSettings
-
-QUESTION_SLOT = "{{質問}}"
-ANSWER_SLOT = "{{回答}}"
 
 
 class RefusalVerdict(BaseModel):
@@ -30,36 +32,65 @@ class RefusalVerdict(BaseModel):
     refused: bool
 
 
-def load_refusal_template(config: dict, base_dir: Path) -> str:
-    value = require(config, "prompts", "refusal_judge", str)
+class JapaneseStatementGeneratorPrompt(StatementGeneratorPrompt):
+    """回答を主張に分けるプロンプト。指示と例は、prompts/ のファイルのもの（build_faithfulness が入れる）。"""
+    language = "japanese"
+
+
+class JapaneseNLIStatementPrompt(NLIStatementPrompt):
+    """主張を資料と照らすプロンプト。指示と例は、prompts/ のファイルのもの（build_faithfulness が入れる）。"""
+    language = "japanese"
+
+
+def _fill_prompt(prompt, spec: dict, key: str):
+    """RAGAS のプロンプトに、ファイルから読んだ指示と例を入れる。例の項目が RAGAS の型に合わなければ ConfigError。"""
     try:
-        text = (base_dir / value).read_text(encoding="utf-8").strip()
-    except FileNotFoundError:
-        raise ConfigError(f"config.yaml の prompts.refusal_judge が指すファイルが無い: {value}") from None
-    except (OSError, UnicodeDecodeError) as e:
-        raise ConfigError(f"config.yaml の prompts.refusal_judge が指すファイルを読めなかった: {value}: {e}") from None
-    for slot in (QUESTION_SLOT, ANSWER_SLOT):
-        if text.count(slot) != 1:
-            raise ConfigError(f"config.yaml の prompts.refusal_judge が指すファイルに、{slot} がちょうど1つ必要"
-                              f"（いまは {text.count(slot)} 個）")
-    return text
+        examples = [(prompt.input_model(**example["input"]), prompt.output_model(**example["output"]))
+                    for example in spec["examples"]]
+    except (ValidationError, TypeError) as e:
+        raise ConfigError(f"config.yaml の prompts.{key} が指すファイルの例が、RAGAS の入力・出力の形に合わない: {e}") from None
+    prompt.instruction = spec["instruction"]
+    prompt.examples = examples
+    return prompt
 
 
-def _fill(template: str, question: str, answer: str) -> str:
-    # 置き場の位置は、枠の上で先に決める（入れた文の中に、たまたま置き場と同じ文字列があっても置き換えない）
-    spots = sorted([(template.index(QUESTION_SLOT), QUESTION_SLOT, question),
-                    (template.index(ANSWER_SLOT), ANSWER_SLOT, answer)])
-    out, cursor = [], 0
-    for position, slot, value in spots:
-        out.append(template[cursor:position])
-        out.append(value)
-        cursor = position + len(slot)
-    out.append(template[cursor:])
-    return "".join(out)
+def build_faithfulness(llm, statements_spec: dict, nli_spec: dict) -> Faithfulness:
+    """忠実性の指標を作り、2つのプロンプトを日本語のものに差し替える。"""
+    metric = Faithfulness(llm=llm)
+    metric.statement_generator_prompt = _fill_prompt(
+        JapaneseStatementGeneratorPrompt(), statements_spec, "faithfulness_statements")
+    metric.nli_statement_prompt = _fill_prompt(JapaneseNLIStatementPrompt(), nli_spec, "faithfulness_nli")
+    return metric
+
+
+async def faithfulness_details(metric: Faithfulness, question: str, answer: str,
+                               contexts: list[str]) -> tuple[float, list[tuple[str, bool]]]:
+    """忠実性の点と、主張ごとの判定（主張, 資料から言えるか）を返す。採点の確認（judge_check.py）だけが使う。
+
+    RAGAS の ascore は点しか返さないので、ascore の中身と同じ3つの手順を、ここで順に呼んでいる。
+    頼っているのは、RAGAS 0.4.4 の Faithfulness の内側の関数（名前が _ で始まるもの）。RAGAS の版を上げて
+    この関数が動かなくなったら、tests/eval/test_judge.py が落ちる。内側に頼るのは、この関数だけにする。
+    """
+    statements = await metric._create_statements(question, answer)
+    if not statements:
+        return float("nan"), []
+    verdicts = await metric._create_verdicts(statements, "\n".join(contexts))
+    score = metric._compute_score(verdicts)
+    return float(score), [(item.statement, bool(item.verdict)) for item in verdicts.statements]
+
+
+async def judge_refusal(llm, template: str, question: str, answer: str) -> bool:
+    """「分からない」で止めた回答なら True。"""
+    verdict = await llm.agenerate(fill_refusal(template, question, answer), RefusalVerdict)
+    return verdict.refused
 
 
 class Judge:
-    def __init__(self, settings: EvalSettings, refusal_template: str):
+    def __init__(self, settings: EvalSettings, config: dict, base_dir: Path):
+        # プロンプトは、採点役の組み立ての最初に読む（誤りを、問を流し始める前に見つける）
+        refusal_template = load_refusal_template(config, base_dir)
+        statements_spec = load_faithfulness_spec(config, base_dir, "faithfulness_statements")
+        nli_spec = load_faithfulness_spec(config, base_dir, "faithfulness_nli")
         # クライアント自身の再試行は止める（再試行は instructor の max_retries の1箇所で数える）
         client = openai.AsyncOpenAI(base_url=settings.ollama_base_url + "/v1", api_key="ollama",
                                     timeout=settings.judge_timeout_sec, max_retries=0)
@@ -69,7 +100,7 @@ class Judge:
         self._llm = llm_factory(settings.judge_llm_model, client=client, max_tokens=settings.judge_max_tokens,
                                 seed=settings.judge_seed, max_retries=settings.judge_max_retries, **extra)
         embeddings = embedding_factory("openai", model=settings.judge_embedding_model, client=client)
-        self._faithfulness = Faithfulness(llm=self._llm)
+        self._faithfulness = build_faithfulness(self._llm, statements_spec, nli_spec)
         self._context_precision = ContextPrecision(llm=self._llm)
         self._context_recall = ContextRecall(llm=self._llm)
         self._answer_relevancy = AnswerRelevancy(llm=self._llm, embeddings=embeddings)
@@ -110,7 +141,19 @@ class Judge:
         """「分からない」正答率の1問ぶん。答えを作らなかったら 1、作ったら 0。"""
         started = time.monotonic()
         try:
-            verdict = await self._llm.agenerate(_fill(self._refusal_template, question, answer), RefusalVerdict)
+            refused = await judge_refusal(self._llm, self._refusal_template, question, answer)
         except Exception as e:
             return UNSCORABLE, type(e).__name__, time.monotonic() - started
-        return (1.0 if verdict.refused else 0.0), "", time.monotonic() - started
+        return (1.0 if refused else 0.0), "", time.monotonic() - started
+
+    async def faithfulness_with_statements(self, question: str, answer: str,
+                                           contexts: list[str]) -> tuple[float | str, list[tuple[str, bool]], str]:
+        """採点の確認用。（点または「採点不能」, 主張ごとの判定, 採点不能の理由）。"""
+        try:
+            score, statements = await faithfulness_details(self._faithfulness, question, answer, contexts)
+        except Exception as e:
+            return UNSCORABLE, [], type(e).__name__
+        cell = as_score(score)
+        if cell is None:
+            return UNSCORABLE, statements, "点数が 0〜1 の数ではない"
+        return cell, statements, ""

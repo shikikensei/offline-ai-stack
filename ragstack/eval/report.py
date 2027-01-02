@@ -13,7 +13,7 @@ from pathlib import Path
 from .metrics import METRICS
 
 CSV_COLUMNS = (["id", "type", "tags", "answerable", "trace_id", "result"] + METRICS
-               + ["config", "answer_sec", "judge_sec", "unscorable_reason"])
+               + ["config", "answer_sec", "judge_sec", "unscorable_reason", "source_count"])
 RUNNING_PREFIX = ".running-"
 
 
@@ -41,6 +41,7 @@ def write_results(results_dir: Path, run_id: str, scores: dict, rows: list[dict]
             line["answer_sec"] = "%.1f" % row["answer_sec"]
             line["judge_sec"] = "%.1f" % row["judge_sec"]
             line["unscorable_reason"] = "; ".join(f"{k}: {v}" for k, v in row["reasons"].items())
+            line["source_count"] = row["source_count"]   # 回答に付いた出典の数（トレースの sources）
             writer.writerow(line)
     with open(work / "scores.json", "w", encoding="utf-8") as f:
         json.dump(scores, f, ensure_ascii=False, indent=2)

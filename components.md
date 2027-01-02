@@ -4,7 +4,7 @@
 
 - 要確認：0 件
 - 不適合：0 件
-- 載せた部品：コンテナイメージ 6、Python パッケージ（rag-api） 26、リンク先（rag-api） 3、同梱ライブラリ（rag-api） 0、Python パッケージ（ingest） 24、リンク先（ingest） 3、同梱ライブラリ（ingest） 1、Python パッケージ（eval） 93、リンク先（eval） 4、同梱ライブラリ（eval） 22、モデル 4、単体ツール 4
+- 載せた部品：コンテナイメージ 6、Python パッケージ（rag-api） 25、リンク先（rag-api） 3、同梱ライブラリ（rag-api） 0、Python パッケージ（ingest） 23、リンク先（ingest） 3、同梱ライブラリ（ingest） 1、Python パッケージ（eval） 92、リンク先（eval） 4、同梱ライブラリ（eval） 22、モデル 4、単体ツール 4
 
 「要確認」は、ライセンスを決められなかった部品（対応表に無い、版が違う、メタデータが読めない）。「不適合」は、使ってよいライセンスの決まり（`docs/ver0-spec.md` の2章-6）に合わない部品。どちらも 0 件でなければ、持ち込む前に直す。
 
@@ -14,12 +14,12 @@
 
 | サービス | 名称 | タグ | ダイジェスト | ライセンス | 判定 | 条件・備考 |
 |---|---|---|---|---|---|---|
-| ollama | docker.io/ollama/ollama | 0.40.22 | sha256:d7edb5650ebf7affccf385e66c64dd65c73bb4d49b8d56f9d1250f5873ffcc06 | MIT | 可 | NVIDIA の GPU 用ライブラリを含む。無改変のイメージとして、コンテナで使うだけ（中身を取り出さない・作り直さない）。守る使い方（2027-01-01 に人が決定。docs/progress.md の表の38）：バンドルに入れて運ぶのは自分の機械の間だけ、NVIDIA の GPU のある機械で使う、バンドルを第三者に渡さない。イメージの中で確かめた名前（/usr/lib/ollama の cuda_v12・cuda_v13・mlx_cuda_v13）を、NVIDIA の公開文書と照らした結果：①CUDA Toolkit の EULA（docs.nvidia.com/cuda/eula。v13.5 のページ）の Attachment A（再配布できるファイルの一覧）にあるもの＝libcudart、libcublas、libcublasLt、libnvJitLink、libnvrtc、libnvrtc-builtins、libcufft、libcusolver、libcusparse。②同じ一覧に無いもの＝libnvfatbin（cuda_v13）。③libcudnn（9.29.0。10 ファイル）＝cuDNN の使用許諾（v. 2022-02-22）は、実行時のファイル（.so）を再配布できるとする（ファイル名の列挙は無い）。④libnccl＝NCCL（Apache-2.0。一部 BSD）。再配布の条件（NVIDIA の GPU のある機械で使う、ファイルを改変しない、単体で配らない、など）は、配布する側（Ollama）に向けたもので、受け取った側が別の機械へ写すことについての条項は、どちらの文書にも無かった。イメージの中の版（CUDA 12.8・13.0・13.1）に当たる EULA とは照らしていない。NVIDIA の使用許諾の文書は、イメージの中に見つからなかった。法的な判断はしていない。イメージの中にあるライセンス文書は /usr/lib/ollama の直下（CUDNN_LICENSE.txt＝NVIDIA の著作権表示の付いた MIT 形式の短い文面、CUTLASS_LICENSE.txt＝BSD-3-Clause、NVTX3_LICENSE.txt＝Apache-2.0 と LLVM の例外、ほかに llama.cpp・MLX・Go などのもの）。土台は Ubuntu 24.04 で、OS のパッケージ（Vulkan・Mesa を含む）と、同梱の libgomp・libgfortran・libquadmath・OpenBLAS のライセンスは、個々には調べていない |
+| ollama | docker.io/ollama/ollama | 0.40.22 | sha256:d7edb5650ebf7affccf385e66c64dd65c73bb4d49b8d56f9d1250f5873ffcc06 | MIT | 可 | NVIDIA の GPU 用ライブラリを含む。無改変のイメージとして、コンテナで使うだけ（中身を取り出さない・作り直さない）。守る使い方（2027-01-01 に人が決定。docs/archive/progress-ver0.md の表の38）：バンドルに入れて運ぶのは自分の機械の間だけ、NVIDIA の GPU のある機械で使う、バンドルを第三者に渡さない。イメージの中で確かめた名前（/usr/lib/ollama の cuda_v12・cuda_v13・mlx_cuda_v13）を、NVIDIA の公開文書と照らした結果：①CUDA Toolkit の EULA（docs.nvidia.com/cuda/eula。v13.5 のページ）の Attachment A（再配布できるファイルの一覧）にあるもの＝libcudart、libcublas、libcublasLt、libnvJitLink、libnvrtc、libnvrtc-builtins、libcufft、libcusolver、libcusparse。②同じ一覧に無いもの＝libnvfatbin（cuda_v13）。③libcudnn（9.29.0。10 ファイル）＝cuDNN の使用許諾（v. 2022-02-22）は、実行時のファイル（.so）を再配布できるとする（ファイル名の列挙は無い）。④libnccl＝NCCL（Apache-2.0。一部 BSD）。再配布の条件（NVIDIA の GPU のある機械で使う、ファイルを改変しない、単体で配らない、など）は、配布する側（Ollama）に向けたもので、受け取った側が別の機械へ写すことについての条項は、どちらの文書にも無かった。イメージの中の版（CUDA 12.8・13.0・13.1）に当たる EULA とは照らしていない。NVIDIA の使用許諾の文書は、イメージの中に見つからなかった。法的な判断はしていない。イメージの中にあるライセンス文書は /usr/lib/ollama の直下（CUDNN_LICENSE.txt＝NVIDIA の著作権表示の付いた MIT 形式の短い文面、CUTLASS_LICENSE.txt＝BSD-3-Clause、NVTX3_LICENSE.txt＝Apache-2.0 と LLVM の例外、ほかに llama.cpp・MLX・Go などのもの）。土台は Ubuntu 24.04 で、OS のパッケージ（Vulkan・Mesa を含む）と、同梱の libgomp・libgfortran・libquadmath・OpenBLAS のライセンスは、個々には調べていない |
 | weaviate | docker.io/semitechnologies/weaviate | 1.41.3 | sha256:e300d41faf1cff599b567b3120c658a5bb7edc7eef8334951316cafb2ae814c2 | BSD-3-Clause（wl/ ディレクトリは Weaviate License。右の欄） | 可 | リポジトリの wl/ ディレクトリ（企業向けの機能：シャードの自己復旧、重複を除いたバックアップ、名前空間、API キーの期限、シャードの再配置の計画）は Weaviate License で、ライセンスキーがあるときだけ有効になる。ver0 はライセンスキーを設定せず（Community Edition）、これらの機能を使わない。LICENSE_KEY・LICENSE_KEY_FILE を設定しないこと（scripts/verify.sh の 0-7 が確かめる） |
 | open-webui | ghcr.io/open-webui/open-webui | v0.14.0-slim | sha256:a1f53f3eef2c36ea9881940691eeed6a99fea48288485b78a8d3eba860814a1e | Open-WebUI-License | 可（独自ライセンス。条件は右の欄） | BSD-3-Clause の3条項に、4条が付く：「Open WebUI」の名称・ロゴなどの表示を変えない・消さない・隠さない。例外は、30 日の間の利用者が 50 人以下、著作権者の書面の許可、企業向けライセンスのどれか。ver0 は表示を変えていない。以前のライセンスの部分は LICENSE_HISTORY による |
-| rag-api | localhost/offline-ai-stack/rag-api | ver0 | 0588a2d7db35edb02863a353f2b08334f20d9cbfab374a95d0973046025bd389（自作イメージのため、イメージ ID） | 自作（このリポジトリのコード。ライセンスは付けていない）。土台は docker.io/library/python:3.12.16-slim-bookworm@sha256:44cf1793efa7c7a476bb0f2cff81443f4a072c90c1cb127e2924933daa3e8c64（PSF-2.0） | 可 | Python 本体のライセンス。イメージには Debian 12 のパッケージも入っている（個々のライセンスは、イメージの中の /usr/share/doc/<パッケージ>/copyright。自作コードがつながるものは、下の「リンク先」の表） |
-| ingest | localhost/offline-ai-stack/ingest | ver0 | 7e3dfc5699f3706ed8ac6931ee18ca6998ec07970a902eaf22efa210df299a29（自作イメージのため、イメージ ID） | 自作（このリポジトリのコード。ライセンスは付けていない）。土台は docker.io/library/python:3.12.16-slim-bookworm@sha256:44cf1793efa7c7a476bb0f2cff81443f4a072c90c1cb127e2924933daa3e8c64（PSF-2.0） | 可 | Python 本体のライセンス。イメージには Debian 12 のパッケージも入っている（個々のライセンスは、イメージの中の /usr/share/doc/<パッケージ>/copyright。自作コードがつながるものは、下の「リンク先」の表） |
-| eval | localhost/offline-ai-stack/eval | ver0 | 08805bed14d1a609a78fbfbcde0954d92b1da04f72ec7a07e7908804b08f1bbd（自作イメージのため、イメージ ID） | 自作（このリポジトリのコード。ライセンスは付けていない）。土台は docker.io/library/python:3.12.16-slim-bookworm@sha256:44cf1793efa7c7a476bb0f2cff81443f4a072c90c1cb127e2924933daa3e8c64（PSF-2.0） | 可 | Python 本体のライセンス。イメージには Debian 12 のパッケージも入っている（個々のライセンスは、イメージの中の /usr/share/doc/<パッケージ>/copyright。自作コードがつながるものは、下の「リンク先」の表） |
+| rag-api | localhost/offline-ai-stack/rag-api | ver0 | 46f9f91cb14d4d108e842767321d92b161dc209ca31c008044a94b9e81df557d（自作イメージのため、イメージ ID） | 自作（このリポジトリのコード。ライセンスは付けていない）。土台は docker.io/library/python:3.12.16-slim-bookworm@sha256:44cf1793efa7c7a476bb0f2cff81443f4a072c90c1cb127e2924933daa3e8c64（PSF-2.0） | 可 | Python 本体のライセンス。イメージには Debian 12 のパッケージも入っている（個々のライセンスは、イメージの中の /usr/share/doc/<パッケージ>/copyright。自作コードがつながるものは、下の「リンク先」の表） |
+| ingest | localhost/offline-ai-stack/ingest | ver0 | ee41f5d5e68d8fc1a160032e74e72de546d0f54e72f6895f510ab2c3ae17c203（自作イメージのため、イメージ ID） | 自作（このリポジトリのコード。ライセンスは付けていない）。土台は docker.io/library/python:3.12.16-slim-bookworm@sha256:44cf1793efa7c7a476bb0f2cff81443f4a072c90c1cb127e2924933daa3e8c64（PSF-2.0） | 可 | Python 本体のライセンス。イメージには Debian 12 のパッケージも入っている（個々のライセンスは、イメージの中の /usr/share/doc/<パッケージ>/copyright。自作コードがつながるものは、下の「リンク先」の表） |
+| eval | localhost/offline-ai-stack/eval | ver0 | cfed7d0fbe28da449da940030397d3af617f67e6f72a3064a247496ec29e2ebd（自作イメージのため、イメージ ID） | 自作（このリポジトリのコード。ライセンスは付けていない）。土台は docker.io/library/python:3.12.16-slim-bookworm@sha256:44cf1793efa7c7a476bb0f2cff81443f4a072c90c1cb127e2924933daa3e8c64（PSF-2.0） | 可 | Python 本体のライセンス。イメージには Debian 12 のパッケージも入っている（個々のライセンスは、イメージの中の /usr/share/doc/<パッケージ>/copyright。自作コードがつながるものは、下の「リンク先」の表） |
 
 ## Python パッケージ：rag-api
 
@@ -41,8 +41,7 @@
 | idna | 3.22 | BSD-3-Clause | 可 | License-Expression | ロック |
 | joserfc | 1.8.0 | BSD-3-Clause | 可 | License の欄 | ロック |
 | packaging | 26.4 | Apache-2.0 OR BSD-2-Clause | 可 | License-Expression | ロック |
-| pip | 25.0.1 | MIT | 可 | License の欄 | ロックに無い（土台のイメージのもの）。ビルドのとき（ロックのハッシュに合う wheel の導入）にだけ使い、実行時には動かさない。25.0.1 には勧告が6件ある（docs/progress.md の表の34。次にイメージを作り直すときに、イメージから消す） |
-| protobuf | 7.37.0 | BSD-3-Clause | 可 | License の欄 | ロック |
+| protobuf | 7.37.1 | BSD-3-Clause | 可 | License の欄 | ロック |
 | pycparser | 3.12 | BSD-3-Clause | 可 | License-Expression | ロック |
 | pydantic | 2.14.4 | MIT | 可 | License-Expression | ロック |
 | pydantic_core | 2.50.5 | MIT | 可 | License-Expression | ロック |
@@ -118,12 +117,11 @@ wheel に同梱された共有ライブラリ（Python の拡張モジュール�
 | idna | 3.22 | BSD-3-Clause | 可 | License-Expression | ロック |
 | joserfc | 1.8.0 | BSD-3-Clause | 可 | License の欄 | ロック |
 | packaging | 26.4 | Apache-2.0 OR BSD-2-Clause | 可 | License-Expression | ロック |
-| pip | 25.0.1 | MIT | 可 | License の欄 | ロックに無い（土台のイメージのもの）。ビルドのとき（ロックのハッシュに合う wheel の導入）にだけ使い、実行時には動かさない。25.0.1 には勧告が6件ある（docs/progress.md の表の34。次にイメージを作り直すときに、イメージから消す） |
-| protobuf | 7.37.0 | BSD-3-Clause | 可 | License の欄 | ロック |
+| protobuf | 7.37.1 | BSD-3-Clause | 可 | License の欄 | ロック |
 | pycparser | 3.12 | BSD-3-Clause | 可 | License-Expression | ロック |
 | pydantic | 2.14.4 | MIT | 可 | License-Expression | ロック |
 | pydantic_core | 2.50.5 | MIT | 可 | License-Expression | ロック |
-| pypdfium2 | 5.15.2 | Apache-2.0 OR BSD-3-Clause | 可 | 対応表（wheel の中のライセンス文書（docs/progress.md の「pypdfium2 の同梱ライセンス」）） | ロック |
+| pypdfium2 | 5.15.2 | Apache-2.0 OR BSD-3-Clause | 可 | 対応表（wheel の中のライセンス文書（docs/archive/progress-ver0.md の「pypdfium2 の同梱ライセンス」）） | ロック |
 | PyYAML | 6.0.5 | MIT | 可 | License の欄 | ロック |
 | typing_extensions | 4.16.0 | PSF-2.0 | 可 | License-Expression | ロック |
 | typing-inspection | 0.4.5 | MIT | 可 | License-Expression | ロック |
@@ -146,7 +144,7 @@ wheel に同梱された共有ライブラリ（Python の拡張モジュール�
 
 | 置き場 | 名称 | ファイル | ライセンス | 判定 | ライセンスの出どころ |
 |---|---|---|---|---|---|
-| pypdfium2_raw | PDFium（FreeType、ICU、libjpeg-turbo などを静的に含む） | libpdfium.so | BSD-3-Clause | 可 | pypdfium2 の wheel の BUILD_LICENSES/（PDFium 本体は3条項の BSD。含む部品の文書は docs/progress.md の「pypdfium2 の同梱ライセンス」。例外条項の無い GPL・AGPL は無い：表の6） |
+| pypdfium2_raw | PDFium（FreeType、ICU、libjpeg-turbo などを静的に含む） | libpdfium.so | BSD-3-Clause | 可 | pypdfium2 の wheel の BUILD_LICENSES/（PDFium 本体は3条項の BSD。含む部品の文書は docs/archive/progress-ver0.md の「pypdfium2 の同梱ライセンス」。例外条項の無い GPL・AGPL は無い：表の6） |
 
 ### Python 本体と標準モジュールのリンク先：ingest
 
@@ -199,7 +197,7 @@ wheel に同梱された共有ライブラリ（Python の拡張モジュール�
 | diskcache | 5.6.4 | Apache-2.0 | 可 | License の欄「Apache 2.0」 | ロック |
 | distro | 1.9.0 | Apache-2.0 | 可 | License の欄「Apache License, Version 2.0」 | ロック |
 | docstring_parser | 0.18.0 | MIT | 可 | License の欄 | ロック |
-| filelock | 4.6.1 | MIT | 可 | License-Expression | ロック |
+| filelock | 4.7.0 | MIT | 可 | License-Expression | ロック |
 | frozenlist | 1.8.0 | Apache-2.0 | 可 | License の欄 | ロック |
 | fsspec | 2026.9.0 | BSD-3-Clause | 可 | License-Expression | ロック |
 | h11 | 0.16.0 | MIT | 可 | License の欄 | ロック |
@@ -220,14 +218,14 @@ wheel に同梱された共有ライブラリ（Python の拡張モジュール�
 | langchain-classic | 1.1.0 | MIT | 可 | License の欄 | ロック |
 | langchain-community | 0.4.2 | MIT | 可 | License の欄 | ロック |
 | langchain-core | 1.9.5 | MIT | 可 | License の欄 | ロック |
-| langchain-openai | 1.8.10 | MIT | 可 | License の欄 | ロック |
+| langchain-openai | 1.8.11 | MIT | 可 | License の欄 | ロック |
 | langchain-protocol | 0.0.22 | MIT | 可 | License の欄 | ロック |
 | langchain-text-splitters | 1.2.0 | MIT | 可 | License の欄 | ロック |
-| langgraph | 1.3.4 | MIT | 可 | License-Expression | ロック |
+| langgraph | 1.3.5 | MIT | 可 | License-Expression | ロック |
 | langgraph-checkpoint | 4.4.1 | MIT | 可 | License-Expression | ロック |
-| langgraph-prebuilt | 1.1.3 | MIT | 可 | License-Expression | ロック |
+| langgraph-prebuilt | 1.2.0 | MIT | 可 | License-Expression | ロック |
 | langgraph-sdk | 0.4.17 | MIT | 可 | License-Expression | ロック |
-| langsmith | 0.17.0 | MIT | 可 | License-Expression | ロック |
+| langsmith | 0.18.0 | MIT | 可 | License-Expression | ロック |
 | markdown-it-py | 4.4.0 | MIT | 可 | 分類子 | ロック |
 | MarkupSafe | 3.0.4 | BSD-3-Clause | 可 | License-Expression | ロック |
 | mdurl | 0.1.2 | MIT | 可 | 分類子 | ロック |
@@ -237,12 +235,11 @@ wheel に同梱された共有ライブラリ（Python の拡張モジュール�
 | nest-asyncio | 1.6.0 | BSD-2-Clause | 可 | 対応表（wheel の中の LICENSE（BSD 2-Clause License）） | ロック |
 | networkx | 3.7 | BSD-3-Clause | 可 | License-Expression | ロック |
 | numpy | 2.5.5 | BSD-3-Clause AND 0BSD AND MIT AND Zlib AND CC0-1.0 | 可 | License-Expression | ロック |
-| openai | 3.72.0 | Apache-2.0 | 可 | License-Expression | ロック |
+| openai | 3.74.1 | Apache-2.0 | 可 | License-Expression | ロック |
 | ormsgpack | 1.13.1 | Apache-2.0 OR MIT | 可 | License-Expression | ロック |
 | packaging | 26.4 | Apache-2.0 OR BSD-2-Clause | 可 | License-Expression | ロック |
 | pandas | 3.1.2 | BSD-3-Clause | 可 | License-Expression | ロック |
 | pillow | 13.0.0 | MIT-CMU | 可 | License-Expression | ロック |
-| pip | 25.0.1 | MIT | 可 | License の欄 | ロックに無い（土台のイメージのもの）。ビルドのとき（ロックのハッシュに合う wheel の導入）にだけ使い、実行時には動かさない。25.0.1 には勧告が6件ある（docs/progress.md の表の34。次にイメージを作り直すときに、イメージから消す） |
 | propcache | 0.5.4 | Apache-2.0 | 可 | License の欄 | ロック |
 | pyarrow | 26.0.1 | Apache-2.0 | 可 | License-Expression | ロック |
 | pydantic | 2.14.4 | MIT | 可 | License-Expression | ロック |
@@ -253,7 +250,7 @@ wheel に同梱された共有ライブラリ（Python の拡張モジュール�
 | python-dotenv | 1.2.5 | BSD-3-Clause | 可 | License-Expression | ロック |
 | PyYAML | 6.0.5 | MIT | 可 | License の欄 | ロック |
 | ragas | 0.4.4 | Apache-2.0 | 可 | 対応表（wheel の中の LICENSE（Apache License Version 2.0）） | ロック |
-| regex | 2026.12.10 | Apache-2.0 AND CNRI-Python | 可 | License-Expression | ロック |
+| regex | 2026.12.19 | Apache-2.0 AND CNRI-Python | 可 | License-Expression | ロック |
 | requests | 2.34.2 | Apache-2.0 | 可 | License の欄 | ロック |
 | requests-toolbelt | 1.0.0 | Apache-2.0 | 可 | License の欄「Apache 2.0」 | ロック |
 | rich | 15.0.0 | MIT | 可 | License の欄 | ロック |
@@ -266,12 +263,12 @@ wheel に同梱された共有ライブラリ（Python の拡張モジュール�
 | tiktoken | 0.14.0 | MIT | 可 | 対応表（wheel の中の LICENSE（MIT License）） | ロック |
 | tqdm | 4.70.2 | MPL-2.0 AND MIT | 可（無改変で使用） | License の欄 | ロック |
 | truststore | 0.10.5 | MIT | 可 | License-Expression | ロック |
-| typer | 0.29.4 | MIT | 可 | License-Expression | ロック |
+| typer | 0.29.5 | MIT | 可 | License-Expression | ロック |
 | typing_extensions | 4.16.0 | PSF-2.0 | 可 | License-Expression | ロック |
 | typing-inspection | 0.4.5 | MIT | 可 | License-Expression | ロック |
 | tzdata | 2026.6 | Apache-2.0 | 可 | License の欄 | ロック |
 | urllib3 | 2.8.1 | MIT | 可 | License-Expression | ロック |
-| uuid_utils | 0.20.0 | BSD-3-Clause | 可 | License-Expression | ロック |
+| uuid_utils | 1.3.0 | BSD-3-Clause | 可 | License-Expression | ロック |
 | websockets | 17.4 | BSD-3-Clause | 可 | License-Expression | ロック |
 | xxhash | 4.1.0 | BSD-2-Clause | 可 | License の欄 | ロック |
 | yarl | 1.25.1 | Apache-2.0 | 可 | License の欄 | ロック |
@@ -310,9 +307,9 @@ wheel に同梱された共有ライブラリ（Python の拡張モジュール�
 | pillow.libs | libwebp | libwebp-51b0b3f7.so.7.2.0、libwebpdemux-9fe2abcc.so.2.0.17、libwebpmux-8fb1c9f6.so.3.1.2 | BSD-3-Clause | 可 | pillow の wheel の LICENSE（LIBWEBP の節） |
 | pillow.libs | libxcb | libxcb-9065bb12.so.1.1.0 | MIT | 可 | pillow の wheel の LICENSE（XCB の節） |
 | pillow.libs | Zstandard | libzstd-40ad5e7e.so.1.5.7 | BSD-3-Clause | 可 | pillow の wheel の LICENSE（ZSTD の節） |
-| pyarrow | Apache Arrow（C++ の本体） | libarrow.so.2600、libarrow_acero.so.2600、libarrow_compute.so.2600、libarrow_dataset.so.2600、libarrow_flight.so.2600、libarrow_python.so、libarrow_python.so.2600、libarrow_python.so.2600.1.0、libarrow_python_flight.so、libarrow_python_flight.so.2600、libarrow_python_flight.so.2600.1.0、libarrow_python_parquet_encryption.so、libarrow_python_parquet_encryption.so.2600、libarrow_python_parquet_encryption.so.2600.1.0、libarrow_s3.so.2600、libarrow_substrait.so.2600 | Apache-2.0 | 可 | pyarrow の wheel の LICENSE.txt（静的に含む第三者の部品の許諾文も、この文書にある。例外条項の無い GPL・AGPL の語は無い：docs/progress.md のステップ5） |
+| pyarrow | Apache Arrow（C++ の本体） | libarrow.so.2600、libarrow_acero.so.2600、libarrow_compute.so.2600、libarrow_dataset.so.2600、libarrow_flight.so.2600、libarrow_python.so、libarrow_python.so.2600、libarrow_python.so.2600.1.0、libarrow_python_flight.so、libarrow_python_flight.so.2600、libarrow_python_flight.so.2600.1.0、libarrow_python_parquet_encryption.so、libarrow_python_parquet_encryption.so.2600、libarrow_python_parquet_encryption.so.2600.1.0、libarrow_s3.so.2600、libarrow_substrait.so.2600 | Apache-2.0 | 可 | pyarrow の wheel の LICENSE.txt（静的に含む第三者の部品の許諾文も、この文書にある。例外条項の無い GPL・AGPL の語は無い：docs/archive/progress-ver0.md のステップ5） |
 | pyarrow | Apache Parquet（C++ の本体） | libparquet.so.2600 | Apache-2.0 | 可 | pyarrow の wheel の LICENSE.txt |
-| scikit_network.libs | libgomp（GCC の実行時ライブラリ） | libgomp-a34b3233.so.1.0.0 | GPL-3.0-or-later WITH GCC-exception-3.1 | 可（無改変で使用（実行時ライブラリ）） | wheel に記載が無い。GCC の実行時ライブラリのライセンス（docs/progress.md の表の22） |
+| scikit_network.libs | libgomp（GCC の実行時ライブラリ） | libgomp-a34b3233.so.1.0.0 | GPL-3.0-or-later WITH GCC-exception-3.1 | 可（無改変で使用（実行時ライブラリ）） | wheel に記載が無い。GCC の実行時ライブラリのライセンス（docs/archive/progress-ver0.md の表の22） |
 | scipy.libs | libgfortran（GCC の実行時ライブラリ） | libgfortran-040039e1-0352e75f.so.5.0.0、libgfortran-83c28eba.so.5.0.0 | GPL-3.0-or-later WITH GCC-exception-3.1 | 可（無改変で使用（実行時ライブラリ）） | scipy の wheel の LICENSE.txt |
 | scipy.libs | libquadmath | libquadmath-2284e583.so.0.0.0、libquadmath-96973f99-934c22de.so.0.0.0 | LGPL-2.1-or-later | 可（無改変で使用（実行時ライブラリ）） | scipy の wheel の LICENSE.txt |
 | scipy.libs | OpenBLAS（LAPACK を含む） | libscipy_openblas-5f890258.so | BSD-3-Clause AND BSD-3-Clause-Open-MPI | 可 | scipy の wheel の LICENSE.txt |
@@ -355,7 +352,7 @@ Ollama に取得済みのもの（`ollama list`）。版は ID。
 | bge-m3:latest | 790764642607 | MIT | 1.2 GB | 可 | license の層 |
 | gemma4:12b | 6114515d63c1 | Apache-2.0 | 8.0 GB | 可 | license の層 |
 | granite4.1:8b | 444af1c4b2fe | Apache-2.0 | 5.3 GB | 可 | license の層 |
-| snowflake-arctic-embed2:latest | 5de93a84837d | Apache-2.0 | 1.2 GB | 可 | 対応表（Ollama の配布物に license の層が無い。配布元（Snowflake）のモデルカードの license: apache-2.0 と、配布物の template の層に入っている Apache-2.0 の全文（docs/progress.md の表の31）） |
+| snowflake-arctic-embed2:latest | 5de93a84837d | Apache-2.0 | 1.2 GB | 可 | 対応表（Ollama の配布物に license の層が無い。配布元（Snowflake）のモデルカードの license: apache-2.0 と、配布物の template の層に入っている Apache-2.0 の全文（docs/archive/progress-ver0.md の表の31）） |
 
 ## 単体ツール
 
