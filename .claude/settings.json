@@ -3,11 +3,14 @@
   "permissions": {
     "deny": [
       "Edit(/docs/ver0-spec.md)",
+      "Edit(/docs/ver1.0-spec.md)",
       "Edit(/docs/loop.md)",
       "Edit(/CLAUDE.md)",
       "Edit(/.claude/settings.json)",
       "Edit(/eval/questions.jsonl)",
       "Edit(/eval/questions-review.md)",
+      "Edit(/eval/questions-holdout.jsonl)",
+      "Read(/eval/questions-holdout.jsonl)",
       "Edit(/corpus/manifest.yaml)",
       "Bash(git push *)"
     ]

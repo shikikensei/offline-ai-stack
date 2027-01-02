@@ -2,17 +2,17 @@
 
 ## このリポジトリ
 
-完全オフラインで動くローカルRAGを、段階的に作る。現在の段階は **ver0（骨格）**。
+完全オフラインで動くローカルRAGを、段階的に作る。現在の段階は **ver1.0（日英の検索と出典の表示）**。ver0（骨格）の8ステップは済んでいる。
 
 | 何 | どこ |
 |---|---|
-| 指示書（必読） | `docs/ver0-spec.md` |
+| 指示書（必読） | `docs/ver1.0-spec.md`（ver0 から変える点）と `docs/ver0-spec.md`（書いていないことはこちらに従う。食い違う場合は ver1.0 を優先する） |
 | 回し方の取り決め（必読） | `docs/loop.md` |
 | 進捗メモ（セッションの最初に読む） | `docs/progress.md` |
-| 評価セット | `eval/questions.jsonl`（確認用の一覧は `eval/questions-review.md`） |
+| 評価セット | `eval/questions.jsonl`（確認用の一覧は `eval/questions-review.md`）。`eval/questions-holdout.jsonl` は読まない |
 | 題材の一覧 | `corpus/manifest.yaml`（PDF本体はリポジトリに無い。人が配置する） |
 
-作業を始める前に、指示書と取り決めを読むこと。完了条件は指示書12章、ステップと受け入れ条件は13章にある。
+作業を始める前に、指示書と取り決めを読むこと。完了条件は `docs/ver1.0-spec.md` の12章、ステップと受け入れ条件は13章にある。
 
 ## 進め方
 
@@ -36,18 +36,19 @@
 ### してはいけないこと
 
 - 検証を弱める（検査を消す、条件を緩める、失敗を成功扱いにする）
-- 保護ファイルを編集する：`docs/ver0-spec.md`、`docs/loop.md`、`CLAUDE.md`、`.claude/settings.json`、`eval/questions.jsonl`、`eval/questions-review.md`、`corpus/manifest.yaml`。直す必要があれば `docs/progress.md` に書いて報告する
+- 保護ファイルを編集する：`docs/ver0-spec.md`、`docs/ver1.0-spec.md`、`docs/loop.md`、`CLAUDE.md`、`.claude/settings.json`、`eval/questions.jsonl`、`eval/questions-review.md`、`eval/questions-holdout.jsonl`、`corpus/manifest.yaml`。直す必要があれば `docs/progress.md` に書いて報告する
 - main に直接コミットする、main へ取り込む、push する、タグを付ける（どれも人が行う）
 - 承認済みのステップの検査が通らない状態でコミットする
 - 評価セットの質問文や正解を、コード・プロンプト・検証に写す
+- `eval/questions-holdout.jsonl`（確認用の質問）の中身、それを流したトレースと `per_question.csv` を読む。使うのは集計の点だけ
 - `docs/progress.md` に、題材の本文、拾ったチャンク、回答の全文を貼る
 - 環境変数名・API・オプションを推測で書く。導入する版の公式ドキュメントで確認し、確認できなければ質問する
-- ver0 の範囲外のもの（OCR、表・図・数式の特別扱い、リランカー、権限制御、複数DBインスタンス）を作る
+- ver1.0 の範囲外のもの（`docs/ver1.0-spec.md` の3章）を作る：OSS のトレース基盤の導入、自前のトレースへの機能の追加、トレースのプロジェクト別の分離、呼び出し元の認証、権限制御、複数DBインスタンス、OCR、表・図・数式の特別扱い、出典のページ画像の表示、脚注の分離、見出し階層の付与、リランカー、会話の履歴を使った検索、埋め込みモデルの選び直しと質問側の前置き、次元の違う埋め込みモデルへの差し替え
 - 判断に迷ったときに勝手に決める。質問する。指示書冒頭の「仮置きした判断」と食い違う事実を見つけたら、最初に指摘する
 
 ## 常に守る原則
 
-詳細は指示書2章。ここは要点だけ。
+詳細は `docs/ver0-spec.md` の2章（1〜9）と `docs/ver1.0-spec.md` の2章（10〜12）。ここは要点だけ。
 
 1. RAG本体は Open WebUI の外に置く。Open WebUI は薄いGUIで、内蔵のRAG機能は使わない。
 2. 抽出と登録を分け、間に中間ファイルを残す。
@@ -58,6 +59,7 @@
 7. 題材PDF、中間ファイル、DBの中身、トレース、評価結果をコミットしない。
 8. コンテナイメージとPythonパッケージは版を固定する。
 9. 利用者は日本語で使う。回答は常に日本語。LLMへの指示文も日本語で書き、`prompts/` に置く。
+10. 保守のしやすさを最優先にする。判断に迷ったら、初めて読む人が理解して直せるほうを選ぶ。部品の標準の機能、OSS、自作の順に検討する。
 
 ## 環境
 
